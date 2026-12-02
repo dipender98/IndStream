@@ -107,7 +107,6 @@ module.exports = {
         seen[key] = s;
         out.push(s);
       });
-      if (out.length >= 16) break;
     }
     return out;
   },

@@ -1,4 +1,4 @@
-﻿'use strict';
+'use strict';
 
 const http = require('http');
 const fs = require('fs');
@@ -31,6 +31,7 @@ const vidout = require('./src/indstream/providers/vidout');
 const multimovies = require('./src/indstream/providers/multimovies');
 const moviesdrive = require('./src/indstream/providers/moviesdrive');
 const hindmoviez = require('./src/indstream/providers/hindmoviez');
+const sevenmovies = require('./src/indstream/providers/sevenmovies');
 const allanime = require('./src/indstream/providers/allanime');
 const hianime = require('./src/indstream/providers/hianime');
 const animeworld = require('./src/indstream/providers/animeworld');
@@ -41,7 +42,7 @@ const userStoreModule = require('./src/indstream/userStore');
 // identical request, so keep only a short in-flight dedupe here rather than a long TTL.
 const streamCache = streamCacheModule.createTtlCache({ ttlMs: 2000, maxEntries: 400 });
 
-const ALL_PROVIDERS = [hdhub, vidrift, bingr, moviebox, hub4k, netmirror, atlantic, vegamovies, vidly, vidbolt, movy, vidy, vidlink, vidout, multimovies, moviesdrive, hindmoviez, allanime, hianime, animeworld];
+const ALL_PROVIDERS = [hdhub, vidrift, bingr, moviebox, hub4k, netmirror, atlantic, vegamovies, vidly, vidbolt, movy, vidy, vidlink, vidout, multimovies, moviesdrive, hindmoviez, sevenmovies, allanime, hianime, animeworld];
 
 const PORT = Number(process.env.PORT) || 8080;
 const HOST = process.env.HOST || '0.0.0.0';
@@ -58,12 +59,12 @@ const PUBLIC_URL = (process.env.PUBLIC_URL || '').replace(/\/+$/, '');
 const LOGIN_ENABLED = !!(GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET && SESSION_SECRET);
 
 const DEFAULT_CFG = {
-  p: ['hdhub', 'vidrift', 'netmirror', 'movy', 'vidy', 'atlantic', 'vegamovies', 'allanime', 'hianime', 'animeworld'],
+  p: ALL_PROVIDERS.map(function (provider) { return provider.id; }),
   langs: [],
   langStrict: false,
   streamStyle: styles.DEFAULT_STYLE,
   minQuality: '720',
-  resultLimit: '40',
+  resultLimit: '0',
   requestTimeout: '10',
   minSize: '0',
   maxSize: '0',

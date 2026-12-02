@@ -49,7 +49,7 @@ module.exports = {
     }
 
     const deadline = ctx.deadline || Date.now() + (ctx.timeoutMs || 10000);
-    const picked = urls.slice(0, 4);
+    const picked = urls;
     const results = await Promise.all(picked.map(function (url) {
       return net.getText(url, { timeoutMs: 4000, headers: { Referer: BASE + '/', 'User-Agent': http.DEFAULT_UA } })
         .then(function (text) { return { url: url, master: text || '' }; })

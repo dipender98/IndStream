@@ -24,6 +24,39 @@ while Inception's only upstream links are the dead hubdrive/hubcloud hosts, so I
 yields nothing usable. The endpoint labels each stream as coming from `HdHub` or
 `4KHDHub`; IndStream tags the rendered name with that actual source.
 
+`vidrift` is **no longer rejected** (local probe this machine). The old failure was
+HTTP transport, not a dead source: `embed.vidrift.net` answers HTTP 403 (Cloudflare
+"Attention Required") to HTTP/1.1 with a browser UA, but **HTTP/2 with only a
+`Referer` header returns 200**. `POST/GET /embed/movie/:id`, `/embed/tv/:id/:s/:e`
+(then `var embedMeta`) and `/api/source/<...>?token=…&provider=titan|atlas|lyra|orion&parent=…`
+all answer 200 over HTTP/2. Verified ≥720p playable renditions (titan 720, atlas 1080)
+via media-playlist HTTP 206 for Inception, John Wick, Stranger Things S1E1. Provider
+emits ≤720p-capped `maxRes`/rung heights and drops streams it knows are <720p.
+
+`atlantic` is **no longer rejected** (local probe this machine). JSON APIs
+`stream.hls.lol/{vidbox,q62,moscow,mbox,play4u}` and `cdn.hls.lol/content/movie/:id`
+return HTTP 403 to HTTP/1.1 but **HTTP/2 with only `Referer: https://atlantic.st/`
+returns 200 JSON**; emitted media (mbox `*.mp4`, signed `totallyacdn.cc/...m3u8`)
+answers HTTP 206. The `moscow` `ms_` AES-GCM URL currently fails `decryptMsUrl`
+(rotated key); provider does not depend on it. `vidbox`→502, `q62`→`{media:"retard"}`,
+`play4u`→403 are simply skipped. Verified 720p/1080p multi-language tracks for
+Inception, John Wick, Stranger Things S1E1.
+
+Shared mechanism: `src/indstream/http.js` `requestH2`/`get2Text`/`get2Json` (Node
+`http2`, minimal headers, HTTP/1.1 fallback only when the HTTP/2 connection itself
+fails).
+
+`7movies` (`7movies.ws`) is **live and added as `7movies`** (local probe this
+machine, shapes cross-checked against Indflix `SevenMoviesResolver`).
+`GET /api/downloads?type=movie&id=<tmdb>` and `...type=tv&id=<tmdb>&season=<s>&episode=<e>`
+return `{rows:[{file,quality,size,languages,token,source}]}`; `GET /api/downloads/file?t=<token>`
+returns `{url}` (usually `video-downloads.googleusercontent.com`, sometimes
+`r2.cloudflarestorage.com`, container MKV/MP4; HTTP 200). Known `quality` <720p
+dropped; ≥720p multi-language rows emitted. These are direct **download** files;
+observed `200 OK` without `Content-Range` on a `Range` probe (seekability depends
+on the upstream host — use the addon's hide-non-seekable filter if needed). Added
+as `7movies`, not Recommended.
+
 `vegamovies.latino` (the Vegamovies 3 host Vegamovies redirects via
 `new1.vegamovies.lease`/`new2.vegamovies.futbol`, all of which redirect to latino now) is
 **live and works** (local probes 2026-11-19). `/ts-search.php?q=...` returns a Typesense

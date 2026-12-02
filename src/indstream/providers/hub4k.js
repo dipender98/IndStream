@@ -144,13 +144,9 @@ module.exports = {
               releaseText: String(item.title || '').slice(0, 300),
               headers: { Referer: referer, 'User-Agent': http.DEFAULT_UA },
             });
-            if (out.length >= 6) break;
           }
-          if (out.length >= 6) break;
         }
-        if (out.length >= 6) break;
       }
-      if (out.length) break;
     }
     return out;
   },

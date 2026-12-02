@@ -85,10 +85,10 @@ module.exports = {
       const postTitle = ((page.match(OG_TITLE_RE) || page.match(HTML_TITLE_RE) || [])[1] || card.title).trim();
 
       const packages = downloadPackages(page);
-      for (let p = 0; p < packages.length && out.length < 6; p += 1) {
+      for (let p = 0; p < packages.length; p += 1) {
         if (Date.now() > deadline) break;
         const pkg = packages[p];
-        for (let g = 0; g < pkg.hubUrls.length && out.length < 6; g += 1) {
+        for (let g = 0; g < pkg.hubUrls.length; g += 1) {
           if (Date.now() > deadline) break;
           const files = await filehost.hubDriveFiles(pkg.hubUrls[g], pageUrl, net);
           emitFiles(out, seen, files, {
@@ -98,7 +98,6 @@ module.exports = {
           });
         }
       }
-      if (out.length) break;
     }
     return out;
   },

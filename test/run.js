@@ -485,7 +485,7 @@ test('defaults', function () {
   const s = settings.getSettings();
   assert.deepStrictEqual(s.qualityOrder, ['2160', '1440', '1080', '720', 'auto', 'unknown']);
   assert.deepStrictEqual(s.qualityOff, []);
-  assert.strictEqual(s.resultLimit, 40);
+  assert.strictEqual(s.resultLimit, 0);
   assert.strictEqual(s.includeDash, true);
   assert.strictEqual(s.probeQuality, false);
   assert.strictEqual(s.hideNonSeekable, false);
@@ -1493,7 +1493,7 @@ test('registry contract', function () {
   const ids = {};
   assert.deepStrictEqual(
     providers.PROVIDERS.map(function (provider) { return provider.id; }),
-    ['hdhub', 'vidrift', 'bingr', 'moviebox', 'hub4k', 'netmirror', 'atlantic', 'vegamovies', 'vidly', 'vidbolt', 'movy', 'vidy', 'vidlink', 'vidout', 'multimovies', 'moviesdrive', 'hindmoviez', 'allanime', 'hianime', 'animeworld']
+    ['hdhub', 'vidrift', 'bingr', 'moviebox', 'hub4k', 'netmirror', 'atlantic', 'vegamovies', 'vidly', 'vidbolt', 'movy', 'vidy', 'vidlink', 'vidout', 'multimovies', 'moviesdrive', 'hindmoviez', '7movies', 'allanime', 'hianime', 'animeworld']
   );
   providers.PROVIDERS.forEach(function (provider) {
     assert.ok(provider.id, 'missing id');

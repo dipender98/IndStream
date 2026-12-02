@@ -95,7 +95,7 @@ module.exports = {
       if (!groups.length) continue;
       const audio = languageFrom(postTitle).concat(groupAudio(groups.map(function (g) { return g.heading; })));
       const audioOut = util.languageNames(audio).join(', ');
-      for (let g = 0; g < groups.length && out.length < 6; g += 1) {
+      for (let g = 0; g < groups.length; g += 1) {
         const group = groups[g];
         const h = heightOf(group.heading);
         const size = util.normalizeSizeToken(group.heading);
@@ -103,10 +103,10 @@ module.exports = {
         const gateways = group.embeds.filter(function (e) {
           return NEXDRIVE_RE.test(e) || VCLOUD_RE.test(e) || FASTDL_RE.test(e);
         });
-        for (let e = 0; e < gateways.length && out.length < 6; e += 1) {
+        for (let e = 0; e < gateways.length; e += 1) {
           const gateway = gateways[e];
           const directs = await resolveGateway(net, gateway, postUrl, deadline);
-          for (let d = 0; d < directs.length && out.length < 6; d += 1) {
+          for (let d = 0; d < directs.length; d += 1) {
             const direct = directs[d];
             const key = direct.split('?')[0].split('/').slice(-1)[0];
             if (seen[key]) continue;

@@ -10,7 +10,7 @@ const SIZE_SELECT_OPTIONS = SIZE_OPTIONS.map(function (value) {
 });
 
 const CORE_DEFAULTS = {
-  resultLimit: '40',
+  resultLimit: '0',
   requestTimeout: '10',
   minSize: '0',
   maxSize: '0',

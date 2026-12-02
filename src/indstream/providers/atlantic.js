@@ -40,6 +40,10 @@ module.exports = {
       ? '?tmdbId=' + id + '&type=tv&seasonId=' + season + '&episodeId=' + episode
       : '?tmdbId=' + id + '&type=movie';
     const headers = { Referer: REFERER, 'User-Agent': http.DEFAULT_UA };
+    const jsonHeaders = { Referer: REFERER };
+    const netJson = typeof net.get2Json === 'function'
+      ? function (url, options) { return net.get2Json(url, options); }
+      : function (url, options) { return net.getJson(url, options); };
     const deadline = ctx.deadline || Date.now() + (ctx.timeoutMs || 10000);
 
     const out = [];
@@ -52,12 +56,12 @@ module.exports = {
     const contentTarget = movieOnly ? CONTENT_BASE + '/content/movie/' + id : null;
     const allFetches = jsonTargets.map(function (provider) {
       if (Date.now() >= deadline - 200) return Promise.resolve(null);
-      return net.getJson(BASE + '/' + provider + query, { timeoutMs: 6000, headers: headers }).catch(function () { return null; });
+      return netJson(BASE + '/' + provider + query, { timeoutMs: 6000, headers: jsonHeaders }).catch(function () { return null; });
     });
     if (contentTarget) {
       allFetches.push(
         Date.now() < deadline - 200
-          ? net.getJson(contentTarget, { timeoutMs: 6000, headers: headers }).catch(function () { return null; })
+          ? netJson(contentTarget, { timeoutMs: 6000, headers: jsonHeaders }).catch(function () { return null; })
           : Promise.resolve(null)
       );
     }
@@ -106,7 +110,7 @@ module.exports = {
     if (contentJson && contentJson.url) {
       extras.push({ url: String(contentJson.url).trim(), qualities: null });
     }
-    for (let i = 0; i < extras.length && out.length < 6; i += 1) {
+    for (let i = 0; i < extras.length; i += 1) {
       const extra = extras[i];
       if (extra.url.indexOf('http') !== 0) continue;
       const key = extra.url.split('?')[0];
@@ -143,7 +147,6 @@ module.exports = {
 
     if (mboxJson) {
       mboxTracks(mboxJson).forEach(function (track) {
-        if (out.length >= 6) return;
         const key = String(track.url).split('?')[0];
         if (seen[key]) return;
         seen[key] = track;
@@ -279,7 +282,7 @@ function subtitlesOf(json, provider) {
 function mboxTracks(json) {
   const tracks = json && Array.isArray(json.tracks) ? json.tracks : [];
   const out = [];
-  tracks.slice(0, 8).forEach(function (track) {
+  tracks.forEach(function (track) {
     if (!track || typeof track !== 'object') return;
     const url = String(track.url || '').trim();
     if (url.indexOf('http') !== 0) return;
@@ -290,11 +293,12 @@ function mboxTracks(json) {
     const height = util.parseHeight(quality);
     const kind = String(track.kind || '').toLowerCase();
     const isDash = kind === 'dash' || url.indexOf('.mpd') >= 0 || /\/mbox\/mpd/.test(url);
+    const isMp4 = !isDash && (kind === 'mp4' || /\.mp4(?:$|[?#])/i.test(url));
     const lang = util.languageLabel(langRaw);
     out.push({
       provider: 'Atlantic',
       url: url,
-      type: isDash ? 'dash' : 'hls',
+      type: isDash ? 'dash' : (isMp4 ? 'mp4' : 'hls'),
       quality: util.qualityLabel(height),
       height: height,
       language: lang || '',

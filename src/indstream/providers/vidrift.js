@@ -5,6 +5,7 @@ const util = require('../util');
 const tmdb = require('../tmdb');
 
 const BASE = 'https://embed.vidrift.net';
+const SOURCE_PROVIDERS = ['titan', 'atlas', 'lyra', 'orion'];
 
 module.exports = {
   id: 'vidrift',
@@ -31,32 +32,65 @@ module.exports = {
     }
     if (type === 'tv' && (season <= 0 || episode <= 0)) return [];
 
-    const path = type === 'movie'
-      ? '/api/boot/movie/' + ctx.tmdbId
-      : '/api/boot/tv/' + ctx.tmdbId + '/' + season + '/' + episode;
-    const boot = await net.getJson(BASE + path, {
-      timeoutMs: Math.min(ctx.timeoutMs || 4000, 8000),
-      headers: { 'User-Agent': http.DEFAULT_UA, Accept: 'application/json', Referer: BASE + '/' },
-    });
-    if (!boot) {
-      ctx.log('vidrift: boot endpoint unreachable');
-      return [];
-    }
-    const meta = boot.meta || null;
+    const fetchText = typeof net.get2Text === 'function'
+      ? function (url, options) { return net.get2Text(url, options); }
+      : function (url, options) { return net.getText(url, options); };
+    const fetchJson = typeof net.get2Json === 'function'
+      ? function (url, options) { return net.get2Json(url, options); }
+      : function (url, options) { return net.getJson(url, options); };
+
+    const pagePath = type === 'movie'
+      ? '/embed/movie/' + ctx.tmdbId
+      : '/embed/tv/' + ctx.tmdbId + '/' + season + '/' + episode;
+    const timeoutMs = Math.min(ctx.timeoutMs || 4000, 8000);
+    const html = await fetchText(BASE + pagePath, {
+      timeoutMs: timeoutMs,
+      headers: { Accept: '*/*', Referer: BASE + '/' },
+    }).catch(function () { return ''; });
+    const meta = metaFromHtml(html);
     if (!meta) {
-      ctx.log('vidrift: boot payload missing meta');
+      ctx.log('vidrift: embed page missing metadata');
       return [];
     }
 
     const out = [];
     const seen = {};
-    const streams = vidriftStreams(meta);
-    streams.forEach(function (s) {
-      if (seen[s.url]) return;
-      seen[s.url] = true;
-      s.provider = module.exports.name;
-      s.headers = { 'User-Agent': http.DEFAULT_UA, Referer: BASE + '/' };
-      out.push(s);
+    const token = String(meta.playbackToken || '');
+    const parent = String(meta.parent || '');
+
+    if (token) {
+      const sourcePath = type === 'movie'
+        ? 'movie/' + ctx.tmdbId
+        : 'tv/' + ctx.tmdbId + '/' + season + '/' + episode;
+      const jsonHeaders = { Accept: 'application/json', Referer: BASE + '/' };
+      const results = await Promise.all(SOURCE_PROVIDERS.map(function (provider) {
+        const url = BASE + '/api/source/' + sourcePath +
+          '?token=' + encodeURIComponent(token) +
+          '&provider=' + provider +
+          '&parent=' + encodeURIComponent(parent);
+        return fetchJson(url, { timeoutMs: timeoutMs, headers: jsonHeaders })
+          .catch(function () { return null; });
+      }));
+      for (let i = 0; i < results.length && !out.length; i += 1) {
+        sourceStreams(results[i]).forEach(function (stream) {
+          if (seen[stream.url]) return;
+          seen[stream.url] = true;
+          out.push(stream);
+        });
+      }
+    }
+
+    if (!out.length) {
+      vidriftStreams(meta).forEach(function (stream) {
+        if (seen[stream.url]) return;
+        seen[stream.url] = true;
+        out.push(stream);
+      });
+    }
+
+    out.forEach(function (stream) {
+      stream.provider = module.exports.name;
+      stream.headers = { 'User-Agent': http.DEFAULT_UA, Referer: BASE + '/' };
     });
 
     if (out.length && ctx.deadline && Date.now() < ctx.deadline) {
@@ -95,6 +129,76 @@ module.exports = {
     return out;
   },
 };
+
+function metaFromHtml(html) {
+  const text = String(html || '');
+  const marker = text.indexOf('var embedMeta');
+  if (marker < 0) return null;
+  const brace = text.indexOf('{', marker);
+  if (brace < 0) return null;
+  const json = balancedObject(text, brace);
+  if (!json) return null;
+  try {
+    return JSON.parse(json);
+  } catch (error) {
+    return null;
+  }
+}
+
+function balancedObject(text, start) {
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = start; i < text.length; i += 1) {
+    const ch = text.charAt(i);
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      continue;
+    }
+    if (ch === '{') depth += 1;
+    else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) return text.slice(start, i + 1);
+    }
+  }
+  return '';
+}
+
+function sourceStreams(json) {
+  const out = [];
+  const arr = Array.isArray(json && json.streams) ? json.streams : [];
+  const declared = Number(json && json.maxRes) || 0;
+  arr.forEach(function (s) {
+    if (!s || typeof s !== 'object') return;
+    const rel = String(s.url || s.proxyUrl || '').trim();
+    if (!rel) return;
+    const abs = /^https?:\/\//i.test(rel) ? rel : BASE + (rel.charAt(0) === '/' ? rel : '/' + rel);
+    let height = declared;
+    const rungs = Array.isArray(s.rungs) ? s.rungs : [];
+    rungs.forEach(function (rung) {
+      const h = Number(rung && rung.height) || 0;
+      if (h > height) height = h;
+    });
+    const isDash = /\.mpd(?:$|[?#])/i.test(abs);
+    out.push({
+      provider: 'Vidrift',
+      url: abs,
+      type: isDash ? 'dash' : 'hls',
+      quality: util.qualityLabel(height),
+      height: height,
+      language: vidriftLabel(s.name) || '',
+      size: '',
+      title: '',
+    });
+  });
+  return out;
+}
 
 function vidriftStreams(meta) {
   const out = [];
@@ -151,6 +255,8 @@ function vidriftLabel(name) {
 }
 
 module.exports._test = {
+  metaFromHtml: metaFromHtml,
+  sourceStreams: sourceStreams,
   vidriftStreams: vidriftStreams,
   vidriftLabel: vidriftLabel,
 };

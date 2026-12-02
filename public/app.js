@@ -16,6 +16,7 @@ const PROVIDERS = [
   { id: 'multimovies', name: 'MultiMovies', mark: 'MM', tags: ['1080p', 'Multi-Audio', 'Download', 'Slow'] },
   { id: 'moviesdrive', name: 'MoviesDrive', mark: 'MD', tags: ['4K', '1080p', 'Multi-Audio', 'Download', 'Slow'] },
   { id: 'hindmoviez', name: 'HindMoviez', mark: 'HM', tags: ['1080p', 'Multi-Audio', 'Download', 'Slow'] },
+  { id: '7movies', name: '7Movies', mark: '7M', tags: ['4K', '1080p', 'Multi-Audio', 'Download', 'Fast'] },
   { id: 'allanime', name: 'AllAnime', mark: 'AA', tags: ['1080p', 'Anime', 'Stream', 'Fast'] },
   { id: 'hianime', name: 'Hianime', mark: 'HI', tags: ['1080p', 'Anime', 'Stream', 'Fast'] },
   { id: 'animeworld', name: 'AnimeWorld', mark: 'AW', tags: ['1080p', 'Anime', 'Multi-Audio', 'Stream'] },
@@ -97,14 +98,14 @@ function resolveQuality(raw) {
 
 const RECOMMENDED_ORDER = RECOMMENDED_IDS.concat(PROVIDERS.map(function (p) { return p.id; }).filter(function (id) { return RECOMMENDED_IDS.indexOf(id) < 0; }));
 const DEFAULT_CFG = {
-  p: RECOMMENDED_IDS.slice(),
+  p: PROVIDERS.map(function (p) { return p.id; }),
   sourceOrder: RECOMMENDED_ORDER.slice(),
   langs: ['Original', 'Hindi', 'English', 'Multi'],
   langStrict: false,
   streamStyle: 'indstream',
   qualityOrder: QUALITY_KEYS.slice(),
   qualityOff: [],
-  resultLimit: '40',
+  resultLimit: '0',
   requestTimeout: '10',
   minSize: '0',
   maxSize: '0',
@@ -168,9 +169,10 @@ function pushCfg() {
 const LS_KEY = 'indstream.cfg.v3';
 
 const LS_LANG_MIGRATE = 'indstream.langDefaults.v4';
-const LS_PROVIDER_MIGRATE = 'indstream.providerDefaults.v6';
+const LS_PROVIDER_MIGRATE = 'indstream.providerDefaults.v7';
 const LS_STYLE_MIGRATE = 'indstream.styleDefault.v1';
 const LEGACY_DEFAULT_PROVIDERS = ['hdhub', 'vidrift', 'bingr', 'moviebox', 'hub4k'];
+const PREVIOUS_DEFAULT_PROVIDERS = ['hdhub', 'vidrift', 'netmirror', 'movy', 'vidy', 'atlantic', 'vegamovies', 'allanime', 'hianime', 'animeworld'];
 const LS_WELCOME = 'indstream.welcome.dismissed';
 const LS_PROFILES = 'indstream.profiles.v1';
 const LS_ACTIVE = 'indstream.activeProfile.v1';
@@ -191,9 +193,10 @@ function sanitizeCfg(raw) {
   const providerIds = PROVIDERS.map(function (p) { return p.id; });
   merged.p = Array.isArray(merged.p) ? merged.p.filter(function (id) { return providerIds.indexOf(id) >= 0; }) : [];
   if (safeGet(LS_PROVIDER_MIGRATE) !== '1') {
-    const oldDefault = merged.p.length === LEGACY_DEFAULT_PROVIDERS.length &&
-      LEGACY_DEFAULT_PROVIDERS.every(function (id) { return merged.p.indexOf(id) >= 0; });
-    if (oldDefault) merged.p = providerIds.slice();
+    const matches = function (set) {
+      return merged.p.length === set.length && set.every(function (id) { return merged.p.indexOf(id) >= 0; });
+    };
+    if (matches(LEGACY_DEFAULT_PROVIDERS) || matches(PREVIOUS_DEFAULT_PROVIDERS)) merged.p = providerIds.slice();
     safeSet(LS_PROVIDER_MIGRATE, '1');
   }
   const sourceOrder = [];
@@ -1221,7 +1224,6 @@ function setupActions() {
   document.getElementById('sourcesNone').addEventListener('click', function () {
     const cfg = loadCfg();
     cfg.p = RECOMMENDED_IDS.slice();
-    cfg.sourceOrder = RECOMMENDED_ORDER.slice();
     saveCfg(cfg);
     applyCfg(loadCfg());
     toast('Recommended fast, reliable sources (' + RECOMMENDED_IDS.length + ') selected');

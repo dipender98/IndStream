@@ -215,7 +215,7 @@ function createProvider(options) {
       (texts || []).forEach(function (plain) {
         if (!plain) return;
         sources(plain).forEach(function (source) {
-          if (seen[source.url] || out.length >= 8) return;
+          if (seen[source.url]) return;
           seen[source.url] = true;
           const isDash = /\.mpd(?:[?#]|$)/i.test(source.url);
           const isHls = /\.m3u8(?:[?#]|$)/i.test(source.url);

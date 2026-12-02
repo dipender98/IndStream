@@ -97,7 +97,7 @@ module.exports = {
     unique.sort(function (a, b) { return (b.height || 0) - (a.height || 0); });
     if (unique.length) await tmdb.awaitMeta(ctx, 300);
     ctx.log('allanime: ' + unique.length + ' streams');
-    return unique.slice(0, 12);
+    return unique;
   },
 };
 
@@ -250,7 +250,7 @@ async function embedStreams(net, showId, episode, options) {
   const sources = parseSourceUrls(ep && ep.sourceUrls);
   sources.sort(function (a, b) { return b.priority - a.priority; });
   const out = [];
-  for (let i = 0; i < sources.length && out.length < 6; i += 1) {
+  for (let i = 0; i < sources.length; i += 1) {
     const path = decodeSourceUrl(sources[i].sourceUrl);
     if (!path) continue;
     const url = /^https?:\/\//i.test(path) ? path : util.resolveUrl(SITE + '/', path);

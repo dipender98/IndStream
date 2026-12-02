@@ -169,7 +169,7 @@ function captionsOf(root) {
       label: String(c.name || c.lang || ''),
     });
   });
-  return out.slice(0, 40);
+  return out;
 }
 
 function dubLabel(language, isOriginal) {

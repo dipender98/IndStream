@@ -1,5 +1,12 @@
 'use strict';
 
+let http2 = null;
+try {
+  http2 = require('http2');
+} catch (error) {
+  http2 = null;
+}
+
 const DEFAULT_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
@@ -262,6 +269,179 @@ function postText(url, body, options) {
   });
 }
 
+// HTTP/2 client used by hosts that reject HTTP/1.1 requests. It sends only the
+// caller's headers (a stock browser UA can be the trigger for a 403).
+function requestH2Once(url, options) {
+  const opts = options || {};
+  return new Promise(function (resolve) {
+    let parsed;
+    try {
+      parsed = new URL(url);
+    } catch (error) {
+      resolve(failure(url, 'invalid url'));
+      return;
+    }
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      resolve(failure(url, 'invalid url'));
+      return;
+    }
+
+    const requestHeaders = {
+      ':method': opts.method || 'GET',
+      ':path': parsed.pathname + parsed.search,
+    };
+    const extra = opts.headers || {};
+    Object.keys(extra).forEach(function (key) {
+      const value = extra[key];
+      if (value != null) requestHeaders[String(key).toLowerCase()] = String(value);
+    });
+
+    let session;
+    try {
+      session = http2.connect(parsed.origin);
+    } catch (error) {
+      resolve(failure(url, error && error.message ? error.message : 'connect failed'));
+      return;
+    }
+
+    let settled = false;
+    let status = 0;
+    let responseHeaders = null;
+    let total = 0;
+    const chunks = [];
+    const maxBytes = Number(opts.maxBytes) || 10 * 1024 * 1024;
+
+    const onAbort = function () {
+      finish(failure(url, 'aborted'));
+    };
+    const timer = setTimeout(function () {
+      finish(failure(url, 'timeout'));
+    }, Math.max(1, Number(opts.timeoutMs) || 12000));
+
+    function finish(value) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (opts.signal && typeof opts.signal.removeEventListener === 'function') {
+        opts.signal.removeEventListener('abort', onAbort);
+      }
+      try { session.destroy(); } catch (error) { /* ignore */ }
+      resolve(value);
+    }
+
+    session.on('error', function (error) {
+      finish(failure(url, error && error.message ? error.message : 'http2 error'));
+    });
+
+    if (opts.signal) {
+      if (opts.signal.aborted) {
+        finish(failure(url, 'aborted'));
+        return;
+      }
+      if (typeof opts.signal.addEventListener === 'function') {
+        opts.signal.addEventListener('abort', onAbort);
+      }
+    }
+
+    if (settled) return;
+
+    let req;
+    try {
+      req = session.request(requestHeaders);
+    } catch (error) {
+      finish(failure(url, error && error.message ? error.message : 'request failed'));
+      return;
+    }
+
+    req.on('response', function (raw) {
+      status = Number(raw && raw[':status']) || 0;
+      responseHeaders = raw;
+    });
+    req.setEncoding('utf8');
+    req.on('data', function (chunk) {
+      total += chunk.length;
+      if (total > maxBytes) {
+        try { req.close(); } catch (error) { /* ignore */ }
+        finish(failure(url, 'response too large'));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', function () {
+      finish({
+        ok: status >= 200 && status < 300,
+        status: status,
+        url: url,
+        headers: responseHeaders,
+        text: chunks.join(''),
+      });
+    });
+    req.on('error', function (error) {
+      finish(failure(url, error && error.message ? error.message : 'request error'));
+    });
+    req.end();
+  });
+}
+
+function requestH2(url, options) {
+  const opts = options || {};
+  if (opts.signal && opts.signal.aborted) return Promise.resolve(failure(url, 'aborted'));
+  if (blockedUrl(url)) return Promise.resolve(failure(url, 'blocked'));
+  if (!http2) return Promise.resolve(failure(url, 'http2 unavailable'));
+
+  let current = url;
+  const deadline = Number(opts.deadline) || 0;
+
+  function hop(remaining) {
+    if (deadline && Date.now() >= deadline) return Promise.resolve(failure(current, 'deadline exceeded'));
+    if (blockedUrl(current)) return Promise.resolve(failure(current, 'blocked'));
+    let callOpts = opts;
+    if (deadline) {
+      const left = deadline - Date.now();
+      if (left <= 0) return Promise.resolve(failure(current, 'deadline exceeded'));
+      callOpts = Object.assign({}, opts, { timeoutMs: Math.min(Number(opts.timeoutMs) || 12000, left) });
+    }
+    return requestH2Once(current, callOpts).then(function (res) {
+      if (res.status >= 300 && res.status < 400 && remaining > 0) {
+        const location = res.headers && res.headers.location;
+        if (location) {
+          try {
+            current = new URL(String(location), current).toString();
+          } catch (error) {
+            return res;
+          }
+          return hop(remaining - 1);
+        }
+      }
+      return res;
+    });
+  }
+
+  // HTTP/1.1 fallback only when the HTTP/2 connection itself fails.
+  return hop(3).then(function (res) {
+    if (res.ok || !res.error || res.status > 0) return res;
+    if (res.error === 'timeout' || res.error === 'aborted' || res.error === 'deadline exceeded') return res;
+    return request(url, opts);
+  });
+}
+
+function get2Text(url, options) {
+  return requestH2(url, options).then(function (res) {
+    return res.ok ? res.text : '';
+  });
+}
+
+function get2Json(url, options) {
+  return requestH2(url, options).then(function (res) {
+    if (!res.ok || !res.text) return null;
+    try {
+      return JSON.parse(res.text);
+    } catch (error) {
+      return null;
+    }
+  });
+}
+
 function parallelMap(items, limit, worker) {
   const list = items || [];
   const size = Math.max(1, Math.min(limit || 4, list.length || 1));
@@ -357,6 +537,15 @@ function scope(ctx) {
     getJson: function (url, options) {
       return getJson(url, merge(options));
     },
+    requestH2: function (url, options) {
+      return requestH2(url, merge(options));
+    },
+    get2Text: function (url, options) {
+      return get2Text(url, merge(options));
+    },
+    get2Json: function (url, options) {
+      return get2Json(url, merge(options));
+    },
     postJson: function (url, body, options) {
       return postJson(url, body, merge(options));
     },
@@ -374,6 +563,9 @@ module.exports = {
   request: request,
   getText: getText,
   getJson: getJson,
+  requestH2: requestH2,
+  get2Text: get2Text,
+  get2Json: get2Json,
   postJson: postJson,
   postText: postText,
   parallelMap: parallelMap,

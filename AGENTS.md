@@ -4,6 +4,17 @@ Project rules for every AI agent or contributor working in **IndStream**.
 
 Use logic and judgment on every task. If two rules conflict, correctness wins.
 
+## 0. Sister repository
+
+- **Indflix** (https://github.com/dipender98/Indflix, plugin sources under
+  `IndStream/`) is the owner's sister repo for the same catalogue. Use it as a
+  reference when researching a provider, endpoint, resolver flow, domain, or
+  naming rule — its Kotlin resolvers usually contain the current working API
+  shapes.
+- Treat the reference as a lead, not proof: re-probe the live endpoint from this
+  environment before changing or adding anything here, and record evidence as
+  required by `REJECTED_SERVERS.md`.
+
 ## 1. Code Style
 
 - IMPORTANT: Add a comment only when it is very necessary. Keep it short and generic.

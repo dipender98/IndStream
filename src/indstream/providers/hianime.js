@@ -58,7 +58,7 @@ module.exports = {
     if (!servers.length || !alive()) return [];
 
     const out = [];
-    for (let i = 0; i < servers.length && out.length < 8 && alive(300); i += 1) {
+    for (let i = 0; i < servers.length && alive(300); i += 1) {
       const streams = await resolveEmbed(net, servers[i], opts(3500));
       streams.forEach(function (stream) {
         out.push(stream);
@@ -74,7 +74,7 @@ module.exports = {
     unique.sort(function (a, b) { return (b.height || 0) - (a.height || 0); });
     if (unique.length) await tmdb.awaitMeta(ctx, 300);
     ctx.log('hianime: ' + unique.length + ' streams');
-    return unique.slice(0, 12);
+    return unique;
   },
 };
 
@@ -150,7 +150,7 @@ function pickServers(items) {
     const bKnown = /zokoanime/i.test(b.name || '') ? 0 : 1;
     return aKnown - bKnown;
   });
-  return list.slice(0, 3);
+  return list;
 }
 
 function attr(tag, name) {
@@ -216,7 +216,7 @@ function extractMediaUrls(text, base) {
     const url = util.resolveUrl(base, match[1]);
     if (/^https?:\/\//i.test(url) && found.indexOf(url) < 0) found.push(url);
   }
-  return found.slice(0, 8);
+  return found;
 }
 
 function parseMaster(text, masterUrl) {
@@ -273,7 +273,7 @@ async function resolveEmbed(net, server, options) {
 
   const urls = extractMediaUrls(page, embed);
   const out = [];
-  for (let i = 0; i < urls.length && out.length < 8; i += 1) {
+  for (let i = 0; i < urls.length; i += 1) {
     if (/\.m3u8(?:[?#]|$)/i.test(urls[i])) {
       Array.prototype.push.apply(out, await masterStreams(net, urls[i], headers, options, []));
     } else {
