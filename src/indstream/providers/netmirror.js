@@ -217,7 +217,7 @@ function dubSpecs(variantsText) {
   const seen = {};
   const out = [];
   picked.forEach(function (p) {
-    if (seen[p.sid] || out.length >= 4) return;
+    if (seen[p.sid]) return;
     seen[p.sid] = true;
     out.push(p);
   });

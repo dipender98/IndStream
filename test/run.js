@@ -938,7 +938,7 @@ test('resolve retries variants-tmdb independently so dubs are not lost on interc
   assert.ok(variantCalls >= 2, 'variants-tmdb must be retried');
   assert.strictEqual(hindi.url, 'https://cdn.example.com/hi.mp4');
 });
-test('dubSpecs prefers indian dubs, dedupes and caps at 4', function () {
+test('dubSpecs prefers indian dubs, dedupes and emits every dub', function () {
   const variants = JSON.stringify({ variants: [
     { dubSubjectId: '1', language: 'Default', isOriginal: false, detailPath: 'd0' },
     { dubSubjectId: '2', language: 'French dub', isOriginal: false, detailPath: 'd1' },
@@ -950,7 +950,7 @@ test('dubSpecs prefers indian dubs, dedupes and caps at 4', function () {
     { dubSubjectId: '3', language: 'Hindi dub', isOriginal: false, detailPath: 'd2' },
   ] });
   const out = netmirror._test.dubSpecs(variants);
-  assert.deepStrictEqual(out.map(function (d) { return d.label; }), ['Hindi', 'Tamil', 'Telugu', 'Malayalam']);
+  assert.deepStrictEqual(out.map(function (d) { return d.label; }), ['Hindi', 'Tamil', 'Telugu', 'Malayalam', 'Kannada', 'French']);
 });
 test('sizeLabel formats bytes', function () {
   assert.strictEqual(netmirror._test.sizeLabel(2414667149), '2.25 GB');
