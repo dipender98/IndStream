@@ -144,10 +144,10 @@ const QUALITY_LABELS = {
 
 function manifestName(cfg) {
   const name = typeof cfg.profileName === 'string' ? cfg.profileName.trim().slice(0, 40) : '';
-  if (name) return 'IndStream Â· ' + name;
+  if (name) return 'IndStream · ' + name;
   const count = selectedProviders(cfg).length;
   const top = QUALITY_LABELS[normalizeCfg(cfg).qualityOrder[0]] || 'Auto';
-  return 'IndStream Â· ' + count + ' src Â· ' + top;
+  return 'IndStream · ' + count + ' src · ' + top;
 }
 
 function makeManifest(cfg, base, options) {
