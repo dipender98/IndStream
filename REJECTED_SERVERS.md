@@ -14,7 +14,7 @@ Read this **before** researching, testing, adding or replacing any stream provid
 | Provider | Endpoint | Result | Why not used |
 |---|---|---|---|
 | bingr | `api.bingr.one/api/stream` and `api.bingr.st/api/stream` | HTTP 403 from **all 11** servers (fresh probe 2026-11-19; `bingr.one` itself returns HTTP 200) | Blocked/forbidden from this network (Cloudflare-style). Not a code bug. |
-| netmirror | `net79.cc` | 2026-11-19: upstream intermittently serves an ISP court-orders intercept page (HTTP 200, `<iframe src="…/court-orders">`) instead of JSON (observed 7/8 requests); a short retry fixes it. Current status: works here with retries. | Region/ISP-level flakiness, not a code fix; handled by retrying. |
+| netmirror | `net79.cc` | 2026-11-19: upstream intermittently serves an ISP court-orders intercept page (HTTP 200, `<iframe src="…/court-orders">`) instead of JSON (observed 7/8 requests); a short retry fixes it. Current status: works here with retries. 2026-12-03: `/api/variants-tmdb/...` (dub list) flakes independently of `/api/embed-tmdb/...`; each endpoint must be retried independently or dub languages silently vanish, leaving only original/English streams (reproduced with a 50%/70% injected-flakiness harness against live `net79.cc`; fixed in `netmirror.js`). `* sub` variants are separate files but carry `lang=und` audio (ffprobe-verified), so they are not treated as other-language audio. `esla dub`/`ptbr dub` variants exist but `esla`/`ptbr` are not canonical ISO/IANA language codes in this project or sister repo; left unmapped rather than guessing. Known-height streams below 720p are dropped at the provider. | Region/ISP-level flakiness, not a code fix; handled by retrying. |
 | hubdrive | `hubdrive.blog/file/<id>` | HTTP 200 but page says “File not found !” | File host is dead; `hubdrive` links can never carry playable media. HdHub filters them out. |
 | hubcloud | `pixel.hubcloud.mov/?id=…`, `gpdl.hubcloud.mov/?id=…` | HTTP 500 (redirects to `pixel.rohitkiskk.workers.dev`) | 10Gbps “download only” host is dead server-side; filtered out. |
 
@@ -88,20 +88,26 @@ Notes recorded while adding it as the `movies4u` provider:
   button are still dead; `hubFileButtons` drops gpdl/hubcloud links.
 - `dl.netflix-india.workers.dev` returned HTTP 403 from this machine (2026-11-19 probe).
 
-`moviebox` (`h5-api.aoneroom.com`, provider API) is **alive and emitting streams**
-(Inception 1080p 2.25 GB, John Wick S3 720p/1080p/4K 9.07 GB, Stranger Things S1E1
-Hindi+Original, The Odyssey 720p — live probes 2026-11-19 ~15:20). BUT the same CDN
-that hosts every moviebox link it hands out (`*.hakunaymatata.com`, nginx) returned
-**HTTP 429 for every file URL tried from this machine** (bcdnw, bcdnxw; `resource/`,
-`tran-audio/`, `vegamovies/` paths; 429 with no Retry-After and no rate-limit headers,
-content-length 587, ~15:45 IST-class check 2026-11-19). This means the multi-language,
-multi-quality catalogue is real, but users on this network (this machine and the
-user's browser) get unplaysable, rate-limited links right now. Whether this is a
-per-IP throttle shared across this ISP's egress or a daily quota, neither can be
-worked around by the addon: the stored stream URLs are pre-signed by moviebox itself,
-and the addon has no alternative mirrors to swap in. moviebox is kept in the source
-list but deliberately NOT Recommended (the recommended set is probe-verified end to
-end and moviebox streams do not play from here).
+`moviebox` (`h5-api.aoneroom.com` web API plus the signed mobile API on
+`api*.aoneroom.com`) is **alive and emitting streams**, but coverage depends on the
+path (live probes 2026-12-03):
+
+- The web search ranking is degraded: exact titles such as Interstellar, Dune: Part
+  Two, The Matrix, Game of Thrones and Loki are missing from pages 1-5 while other
+  titles resolve normally. The signed mobile API still returns the missing movies, so
+  the provider now merges mobile movie search/detail with the web path.
+- Mobile TV resources return the same notice file for every episode
+  (`macdn.aoneroom.com/other/...`), so mobile is used for movies only; TV stays on the
+  web path. TV titles absent from the web index remain unavailable.
+- Dune: Part Two exposes only 360/480 rungs on the mobile path, so the 720p floor
+  filters them and nothing is emitted for it.
+- CDN playback from this machine: Inception 1080p returned HTTP 206 `video/mp4`
+  (bcdnxw) on 2026-12-03, and The Matrix mobile rungs on bcdn returned 206 earlier the
+  same day. After heavy probing, bcdn links returned nginx HTTP 429 (185-byte page, no
+  Retry-After) while bcdnxw still played; rewriting the host returns 403, so signed
+  links cannot be rehosted. This looks like per-host/per-IP rate limiting rather than
+  dead links, but end-to-end playback across diverse titles could not be re-confirmed
+  from here. Kept in the source list, NOT Recommended until a clean probe run.
 
 | multimovies | `multimovies.wtf/` | 2026-11-19 evidence (second pass): it is an ad/landing page whose links go to the "main" site `m1.multimovies.courses`. That domain initially failed DNS (ISP-level block, like netmirror's court-order intercept), but with working resolution it is **live**: homepage/search/`/movie/<slug>`/`/download/<slug>` all return 200 from this machine, and the HubCloud mirror chain resolves to real direct files (e.g. The Odyssey: 1080p "making-of" doc at pixeldrain `api/file/`, HTTP 206). TV pages render "No download mirrors found" for most episodes | Added as `multimovies` (opt-in, not Recommended — ISP-DNS-sensitive, spotty mirror coverage, Indian/anime catalogue). Watch player servers are browser-iframe embeds and are not emitted. |
 | multinime | `multinime.site/` | HTTP 200, anime-only site ("Watch Anime Online Free") | Alive but not probed as a provider; would need its own probe cycle before any use. |

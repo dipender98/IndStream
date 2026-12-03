@@ -7,6 +7,7 @@ const tmdb = require('../tmdb');
 const BASE = 'https://net79.cc';
 const PLAY_REFERER = 'https://videodownloader.site/';
 const INDIAN_DUBS = ['Hindi', 'Tamil', 'Telugu', 'Malayalam', 'Kannada', 'Bengali', 'Punjabi', 'Gujarati', 'Marathi', 'Urdu'];
+const MIN_HEIGHT = 720;
 
 module.exports = {
   id: 'netmirror',
@@ -43,32 +44,25 @@ module.exports = {
 
     const deadline = ctx.deadline || Date.now() + (ctx.timeoutMs || 10000);
     // The upstream edge sometimes serves an intercept page to unlucky callers;
-    // retry a few times on fresh requests within the deadline.
-    let rootText = '';
-    let variantsText = '';
-    for (let attempt = 0; attempt < 4; attempt += 1) {
-      const pair = await Promise.all([
-        net.getText(BASE + embedPath, { timeoutMs: 2500, headers: reqHeaders, deadline: deadline }),
-        net.getText(BASE + variantsPath, { timeoutMs: 2500, headers: reqHeaders, deadline: deadline }),
-      ]);
-      rootText = pair[0];
-      variantsText = pair[1];
-      if (parseJson(rootText)) break;
-      if (Date.now() >= deadline - 300) break;
-      await util.sleep(120 + Math.floor(Math.random() * 260));
-    }
+    // retry each endpoint independently on fresh requests within the deadline.
+    // A failed variants lookup must not silently drop dub languages.
+    const embedPromise = fetchJsonRetry(net, BASE + embedPath, reqHeaders, deadline, 2500, 4,
+      function (root) { return root.ok === true; });
+    const variantsPromise = fetchJsonRetry(net, BASE + variantsPath, reqHeaders, deadline, 2500, 4,
+      function (root) { return Array.isArray(root.variants); });
+    const fetched = await Promise.all([embedPromise, variantsPromise]);
 
     const out = [];
     const seen = {};
-    const defaultRoot = parseJson(rootText);
+    const defaultRoot = fetched[0];
     const captions = captionsOf(defaultRoot);
 
-    const dubs = dubSpecs(variantsText);
+    const dubs = dubSpecs(fetched[1]);
     const dubResults = dubs.length
       ? await Promise.all(dubs.map(function (d) {
           const dubUrl = BASE + embedPath + '&dub=' + encodeURIComponent(d.sid) + '&dubdp=' + encodeURIComponent(d.dp);
-          return net.getText(dubUrl, { timeoutMs: 4000, headers: reqHeaders, deadline: deadline })
-            .then(function (text) { return streamsOf(parseJson(text), d.label); })
+          return fetchJsonRetry(net, dubUrl, reqHeaders, deadline, 4000, 2, function (root) { return root.ok === true; })
+            .then(function (root) { return streamsOf(root, d.label); })
             .catch(function () { return []; });
         }))
       : [];
@@ -108,6 +102,23 @@ function parseJson(text) {
   }
 }
 
+// GET JSON with fresh retries within the deadline; null when nothing valid arrived.
+async function fetchJsonRetry(net, url, reqHeaders, deadline, timeoutMs, attempts, isValid) {
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    if (Date.now() >= deadline) break;
+    let json = null;
+    try {
+      json = parseJson(await net.getText(url, { timeoutMs: timeoutMs, headers: reqHeaders, deadline: deadline }));
+    } catch (error) {
+      json = null;
+    }
+    if (json && isValid(json)) return json;
+    if (Date.now() >= deadline - 300) break;
+    if (attempt < attempts - 1) await util.sleep(120 + Math.floor(Math.random() * 260));
+  }
+  return null;
+}
+
 function sizeLabel(bytes) {
   const n = Number(bytes);
   if (!Number.isFinite(n) || n <= 0) return '';
@@ -124,6 +135,7 @@ function streamsOf(root, label) {
     const url = String(o.url || '');
     if (url.indexOf('http') !== 0) return;
     const height = Number(o.resolution) || 0;
+    if (height > 0 && height < MIN_HEIGHT) return;
     out.push({
       provider: 'NetMirror',
       url: url,
@@ -137,8 +149,9 @@ function streamsOf(root, label) {
   });
   if (!out.length) {
     const mp4 = String(root.mp4 || '');
-    if (mp4.indexOf('http') === 0) {
-      const height = Number(root.resolution) || 0;
+    const mp4Height = Number(root.resolution) || 0;
+    if (mp4.indexOf('http') === 0 && !(mp4Height > 0 && mp4Height < MIN_HEIGHT)) {
+      const height = mp4Height;
       out.push({
         provider: 'NetMirror',
         url: mp4,
@@ -182,7 +195,7 @@ function dubLabel(language, isOriginal) {
 }
 
 function dubSpecs(variantsText) {
-  const root = parseJson(variantsText);
+  const root = typeof variantsText === 'string' ? parseJson(variantsText) : variantsText;
   const arr = root && Array.isArray(root.variants) ? root.variants : [];
   const picked = [];
   arr.forEach(function (v) {

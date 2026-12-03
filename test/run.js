@@ -760,6 +760,75 @@ test('isNoticeUrl', function () {
   assert.strictEqual(moviebox._test.isNoticeUrl('https://macdn.aoneroom.com/other/notice'), true);
   assert.strictEqual(moviebox._test.isNoticeUrl('https://cdn.example.com/v.mpd'), false);
 });
+test('matchSubjects respects media type', function () {
+  const items = [
+    { subjectId: '10', title: 'Show', subjectType: 2 },
+    { subjectId: '11', title: 'Show', subjectType: 1 },
+  ];
+  const movies = moviebox._test.matchSubjects(items, 'Show', 'movie', 1);
+  assert.deepStrictEqual(movies.map(function (s) { return s.id; }), ['11']);
+  const shows = moviebox._test.matchSubjects(items, 'Show', 'tv', 1);
+  assert.deepStrictEqual(shows.map(function (s) { return s.id; }), ['10']);
+});
+test('combinedSubjects merges web and mobile rows', function () {
+  const refs = moviebox._test.combinedSubjects(
+    [{ subjectId: '7', title: 'Movie', subjectType: 1, detailPath: 'movie-abc' }],
+    [{ subjectId: '7', title: 'Movie [Hindi]', subjectType: 1, corner: 'Hindi' }],
+    ['Movie'],
+    'movie'
+  );
+  assert.strictEqual(refs.length, 1);
+  assert.strictEqual(refs[0].web, true);
+  assert.strictEqual(refs[0].mobile, true);
+  assert.strictEqual(refs[0].detailPath, 'movie-abc');
+  assert.strictEqual(refs[0].language, 'Hindi');
+});
+test('mobileCanonicalUrl sorts query pairs', function () {
+  assert.strictEqual(
+    moviebox._test.mobileCanonicalUrl('https://api.example.com/p?b=2&a=1'),
+    '/p?a=1&b=2'
+  );
+});
+test('mobileSignature carries schema version', function () {
+  const sig = moviebox._test.mobileSignature('GET', 'https://api.example.com/p?a=1', 1700000000000);
+  const parts = sig.split('|');
+  assert.strictEqual(parts[0], '1700000000000');
+  assert.strictEqual(parts[1], '2');
+  assert.ok(parts[2].length > 10);
+});
+test('mobileLanguage reads declared dub rows', function () {
+  const detail = {
+    language: 'English',
+    dubs: [
+      { subjectId: '1', lanName: 'Original Audio', lanCode: 'en', original: true },
+      { subjectId: '2', lanName: 'Hindi dub', lanCode: 'hi' },
+    ],
+  };
+  assert.strictEqual(moviebox._test.mobileLanguage(detail, '1'), 'English');
+  assert.strictEqual(moviebox._test.mobileLanguage(detail, '2'), 'Hindi');
+  assert.strictEqual(moviebox._test.mobileLanguage(detail, '3'), '');
+});
+test('mobileStreamsFromDetail keeps only unlocked hd rungs', function () {
+  const detail = {
+    language: 'English',
+    dubs: [{ subjectId: '1', lanName: 'Original Audio', original: true }],
+    resourceDetectors: [{
+      resolutionList: [
+        { resolution: 480, resourceLink: 'https://cdn.example.com/480.mp4' },
+        { resolution: 720, resourceLink: 'https://cdn.example.com/720.mp4', size: '1073741824' },
+        { resolution: 1080, resourceLink: 'https://macdn.aoneroom.com/other/notice.mp4' },
+        { resolution: 2160, resourceLink: 'https://cdn.example.com/2160.mp4', requireMemberType: 1 },
+      ],
+    }],
+  };
+  const out = moviebox._test.mobileStreamsFromDetail(detail, { id: '1', language: '' });
+  assert.strictEqual(out.length, 1);
+  assert.strictEqual(out[0].height, 720);
+  assert.strictEqual(out[0].quality, '720p');
+  assert.strictEqual(out[0].language, 'English');
+  assert.strictEqual(out[0].size, '1 GB');
+  assert.strictEqual(out[0].type, 'mp4');
+});
 
 section('hub4k');
 test('hubParseCards', function () {
@@ -827,6 +896,47 @@ test('dubLabel maps dub suffixes to canonical languages', function () {
   assert.strictEqual(netmirror._test.dubLabel('Default', false), null);
   assert.strictEqual(netmirror._test.dubLabel('Default', true), 'Original');
   assert.strictEqual(netmirror._test.dubLabel('esla dub', false), null);
+});
+test('streamsOf drops known streams below 720p', function () {
+  const root = { ok: true, streams: [
+    { url: 'https://cdn.example.com/low.mp4', resolution: 480 },
+    { url: 'https://cdn.example.com/hd.mp4', resolution: 720 },
+  ] };
+  const out = netmirror._test.streamsOf(root, '');
+  assert.strictEqual(out.length, 1);
+  assert.strictEqual(out[0].url, 'https://cdn.example.com/hd.mp4');
+});
+test('streamsOf does not emit below-720p mp4 fallback', function () {
+  const root = { ok: true, streams: [{ url: 'https://cdn.example.com/low.mp4', resolution: 480 }], mp4: 'https://cdn.example.com/low.mp4', resolution: 480 };
+  assert.strictEqual(netmirror._test.streamsOf(root, '').length, 0);
+});
+test('dubSpecs accepts a parsed variants object', function () {
+  const out = netmirror._test.dubSpecs({ variants: [{ dubSubjectId: '2', language: 'Hindi dub', isOriginal: false, detailPath: 'd' }] });
+  assert.deepStrictEqual(out, [{ sid: '2', dp: 'd', label: 'Hindi' }]);
+});
+test('resolve retries variants-tmdb independently so dubs are not lost on intercept pages', async function () {
+  let variantCalls = 0;
+  const fakeNet = {
+    getText: async function (url) {
+      if (url.indexOf('/api/variants-tmdb/') >= 0) {
+        variantCalls += 1;
+        if (variantCalls === 1) return '<html><iframe src="https://x/court-orders"></iframe></html>';
+        return JSON.stringify({ ok: true, variants: [{ dubSubjectId: 'hi1', language: 'Hindi dub', isOriginal: false, detailPath: 'd-hi' }] });
+      }
+      if (url.indexOf('&dub=') >= 0) {
+        return JSON.stringify({ ok: true, streams: [{ url: 'https://cdn.example.com/hi.mp4', resolution: 1080 }] });
+      }
+      return JSON.stringify({ ok: true, streams: [{ url: 'https://cdn.example.com/orig.mp4', resolution: 1080 }] });
+    },
+  };
+  const out = await netmirror.resolve({
+    http: fakeNet, type: 'movie', tmdbId: '27205', season: 0, episode: 0,
+    log: function () {}, timeoutMs: 10000, deadline: Date.now() + 10000,
+  });
+  const hindi = out.find(function (s) { return s.language === 'Hindi'; });
+  assert.ok(hindi, 'Hindi dub stream must survive a flaky variants response');
+  assert.ok(variantCalls >= 2, 'variants-tmdb must be retried');
+  assert.strictEqual(hindi.url, 'https://cdn.example.com/hi.mp4');
 });
 test('dubSpecs prefers indian dubs, dedupes and caps at 4', function () {
   const variants = JSON.stringify({ variants: [

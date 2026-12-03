@@ -1,5 +1,6 @@
 'use strict';
 
+const crypto = require('crypto');
 const http = require('../http');
 const util = require('../util');
 const tmdb = require('../tmdb');
@@ -9,9 +10,49 @@ const BASE = 'https://' + HOST;
 const REFERER = 'https://movieboxonline.net/';
 const TOKEN_TTL_MS = 30 * 60 * 1000;
 
+const MOBILE_HOSTS = [
+  'https://api6.aoneroom.com',
+  'https://api5.aoneroom.com',
+  'https://api4.aoneroom.com',
+  'https://api4sg.aoneroom.com',
+  'https://api3.aoneroom.com',
+  'https://api6sg.aoneroom.com',
+  'https://apig.inmoviebox.com',
+  'https://apii.inmoviebox.com',
+  'https://api7.aoneroom.com',
+  'https://api.inmoviebox.com',
+];
+const MOBILE_UA =
+  'com.community.oneroom/50020042 (Linux; U; Android 14; en_IN; 22101316G; ' +
+  'Build/UD1A.230803.041; Cronet/145.0.7582.0)';
+const MOBILE_REFERER = 'https://movie-box.co/';
+const MOBILE_SIGN_KEY = 'NzZpUmwwN3MweFNOOWpxbUVXQXQ3OUVCSlp1bElRSXNWNjRGWnIyTw==';
+const MOBILE_KEY = Buffer.from(Buffer.from(MOBILE_SIGN_KEY, 'base64').toString('utf8'), 'base64');
+const MOBILE_CLIENT_INFO = JSON.stringify({
+  package_name: 'com.community.oneroom',
+  version_name: '3.0.03.0529.03',
+  version_code: 50020042,
+  os: 'android',
+  os_version: '14',
+  device_id: 'a1b2c3d4e5f60718293a4b5c6d7e8f90',
+  install_store: 'official',
+  gaid: '1b2212c1-dadf-43c3-a0c8-bd6ce48ae22d',
+  brand: 'xiaomi',
+  model: '22101316G',
+  system_language: 'en',
+  net: 'NETWORK_WIFI',
+  region: 'IN',
+  timezone: 'Asia/Calcutta',
+  sp_code: '',
+});
+const MOBILE_TOKEN_TTL_MS = 6 * 60 * 60 * 1000;
+
 let tokenCache = '';
 let tokenAt = 0;
 let lastPlayAt = 0;
+let mobileToken = '';
+let mobileTokenAt = 0;
+let mobileHost = '';
 
 const SEASON_RE = /\s+S(\d+)(?:\s*[-–—]\s*S?(\d+))?\s*$/i;
 const SEASON_SUFFIX_RE = /\s+S\d+(?:\s*[-–—]\s*S?\d+)?\s*$/i;
@@ -50,30 +91,45 @@ module.exports = {
     const originalTitle = meta && meta.originalTitle ? String(meta.originalTitle).trim() : '';
     const titles = title.toLowerCase() === originalTitle.toLowerCase() ? [title] : [title, originalTitle].filter(Boolean);
 
-    const token = await fetchBearer(false, ctx);
-    if (!token) return [];
-    let baseHeaders = headersFor(token);
-
-    let items = await searchItems(baseHeaders, title, subjectType, ctx);
-    if ((!items || !items.length) && Date.now() < deadline - 2000) {
-      const fresh = await fetchBearer(true, ctx);
-      if (fresh) {
-        baseHeaders = headersFor(fresh);
-        items = await searchItems(baseHeaders, title, subjectType, ctx);
+    const webSearch = (async function () {
+      const token = await fetchBearer(false, ctx);
+      if (!token) return { headers: null, items: null };
+      let headers = headersFor(token);
+      let found = await searchItems(headers, title, subjectType, ctx);
+      if ((!found || !found.length) && Date.now() < deadline - 2000) {
+        const fresh = await fetchBearer(true, ctx);
+        if (fresh) {
+          headers = headersFor(fresh);
+          found = await searchItems(headers, title, subjectType, ctx);
+        }
       }
-    }
-    if (!items || !items.length) return [];
+      return { headers: headers, items: found };
+    })();
+    const mobileSearch = type === 'movie' ? searchMobile(ctx, title) : Promise.resolve([]);
+    const searched = await Promise.allSettled([webSearch, mobileSearch]);
+    const webResult = searched[0].status === 'fulfilled' ? searched[0].value : { headers: null, items: null };
+    const baseHeaders = webResult.headers;
+    let items = webResult.items;
+    let mobileItems = searched[1].status === 'fulfilled' && Array.isArray(searched[1].value) ? searched[1].value : [];
+    if ((!items || !items.length) && !mobileItems.length) return [];
 
-    let subjects = matchSubjects(items, titles, type, seasonKey);
+    let subjects = combinedSubjects(items, mobileItems, titles, type);
     if (!subjects.length && originalTitle && titles.length > 1 && Date.now() < deadline - 2500) {
-      const altItems = await searchItems(baseHeaders, originalTitle, subjectType, ctx);
-      if (altItems && altItems.length) {
-        items = items.concat(altItems);
-        subjects = matchSubjects(items, titles, type, seasonKey);
+      const altSearched = await Promise.allSettled([
+        baseHeaders ? searchItems(baseHeaders, originalTitle, subjectType, ctx) : Promise.resolve(null),
+        type === 'movie' ? searchMobile(ctx, originalTitle) : Promise.resolve([]),
+      ]);
+      if (altSearched[0].status === 'fulfilled' && Array.isArray(altSearched[0].value) && altSearched[0].value.length) {
+        items = (items || []).concat(altSearched[0].value);
       }
+      if (altSearched[1].status === 'fulfilled' && Array.isArray(altSearched[1].value) && altSearched[1].value.length) {
+        mobileItems = mobileItems.concat(altSearched[1].value);
+      }
+      subjects = combinedSubjects(items, mobileItems, titles, type);
     }
     if (!subjects.length) {
-      const found = items.slice(0, 5).map(function (it) { return it && it.title ? String(it.title) : '?'; }).join(' | ');
+      const found = (items || []).concat(mobileItems).slice(0, 5)
+        .map(function (it) { return it && it.title ? String(it.title) : '?'; }).join(' | ');
       ctx.log('moviebox: no title match for "' + title + '"; search returned: ' + found);
       return [];
     }
@@ -167,6 +223,200 @@ function unwrapData(json) {
   return d.data && typeof d.data === 'object' ? d.data : d;
 }
 
+function headerValue(headers, name) {
+  if (!headers) return '';
+  if (typeof headers.get === 'function') return headers.get(name) || '';
+  return headers[name] || headers[String(name).toLowerCase()] || '';
+}
+
+function mobileCanonicalUrl(url) {
+  const parsed = new URL(url);
+  const path = parsed.pathname || '/';
+  const query = parsed.search ? parsed.search.slice(1) : '';
+  if (!query) return path;
+  const pairs = query.split('&').filter(Boolean).map(function (part) {
+    const at = part.indexOf('=');
+    return at < 0 ? [part, ''] : [part.slice(0, at), part.slice(at + 1)];
+  });
+  pairs.sort(function (a, b) {
+    if (a[0] !== b[0]) return a[0] < b[0] ? -1 : 1;
+    if (a[1] === b[1]) return 0;
+    return a[1] < b[1] ? -1 : 1;
+  });
+  return path + '?' + pairs.map(function (pair) { return pair[0] + '=' + pair[1]; }).join('&');
+}
+
+// The mobile host signs the canonical path only; body bytes are not part of it.
+function mobileSignature(method, url, ts) {
+  const canonical = [method, 'application/json', 'application/json; charset=utf-8', '', String(ts), '', mobileCanonicalUrl(url)].join('\n');
+  const mac = crypto.createHmac('md5', MOBILE_KEY).update(canonical, 'utf8').digest('base64');
+  return ts + '|2|' + mac;
+}
+
+function mobileHeaders(url, method, ts, token) {
+  const headers = {
+    'User-Agent': MOBILE_UA,
+    Accept: 'application/json',
+    'Content-Type': 'application/json; charset=utf-8',
+    'x-client-token': ts + ',' + crypto.createHash('md5').update(String(ts).split('').reverse().join('')).digest('hex'),
+    'x-tr-signature': mobileSignature(method, url, ts),
+    'x-client-info': MOBILE_CLIENT_INFO,
+    'x-client-status': '0',
+  };
+  if (token) headers.Authorization = 'Bearer ' + token;
+  return headers;
+}
+
+function rememberMobileToken(headers) {
+  const rawUser = headerValue(headers, 'x-user');
+  if (!rawUser) return;
+  try {
+    const parsed = JSON.parse(rawUser);
+    if (parsed && parsed.token) {
+      mobileToken = parsed.token;
+      mobileTokenAt = Date.now();
+    }
+  } catch (error) {
+    /* ignore malformed header */
+  }
+}
+
+async function mobileRequest(ctx, path, options) {
+  const opts = options || {};
+  const method = opts.method === 'POST' ? 'POST' : 'GET';
+  const body = opts.body ? JSON.stringify(opts.body) : '';
+  const net = ctx.http || http;
+  const useH2 = method === 'POST' && typeof net.requestH2 === 'function';
+  const send = useH2 ? net.requestH2.bind(net) : net.request.bind(net);
+  let token = '';
+  if (!opts.bootstrap) {
+    token = await fetchMobileBearer(ctx);
+    if (!token) return null;
+  }
+  const hosts = mobileHost ? [mobileHost] : [];
+  MOBILE_HOSTS.forEach(function (host) {
+    if (host !== mobileHost) hosts.push(host);
+  });
+  let retried = false;
+  for (let i = 0; i < hosts.length; i += 1) {
+    if (ctx.deadline && Date.now() >= ctx.deadline) return null;
+    const url = hosts[i] + path;
+    const res = await send(url, {
+      method: method,
+      body: body || undefined,
+      timeoutMs: Math.min(Number(ctx.timeoutMs) || 8000, 8000),
+      headers: mobileHeaders(url, method, Date.now(), token),
+    });
+    if (!res || !res.status) continue;
+    const tokenBefore = mobileTokenAt;
+    rememberMobileToken(res.headers);
+    if (opts.bootstrap && mobileTokenAt === tokenBefore) continue;
+    if ((res.status === 401 || res.status === 403 || res.status === 407 || res.status === 441) && !opts.bootstrap && !retried) {
+      retried = true;
+      mobileToken = '';
+      mobileTokenAt = 0;
+      token = await fetchMobileBearer(ctx);
+      if (!token) return null;
+      i -= 1;
+      continue;
+    }
+    if (!res.ok || !res.text) {
+      if (res.status >= 500 || res.status === 429 || res.status === 403 || res.status === 441) continue;
+      return null;
+    }
+    let json = null;
+    try {
+      json = JSON.parse(res.text);
+    } catch (error) {
+      return null;
+    }
+    mobileHost = hosts[i];
+    return json;
+  }
+  return null;
+}
+
+async function fetchMobileBearer(ctx) {
+  if (mobileToken && Date.now() - mobileTokenAt < MOBILE_TOKEN_TTL_MS) return mobileToken;
+  await mobileRequest(ctx, '/wefeed-mobile-bff/tab-operating?page=1&tabId=0&version=', { bootstrap: true });
+  return mobileToken || null;
+}
+
+async function searchMobile(ctx, keyword) {
+  const json = await mobileRequest(ctx, '/wefeed-mobile-bff/subject-api/search/v2', {
+    method: 'POST',
+    body: { page: 1, perPage: 20, keyword: keyword },
+  });
+  const data = unwrapData(json);
+  const out = [];
+  if (Array.isArray(data.items)) {
+    data.items.forEach(function (item) { out.push(item); });
+  }
+  if (Array.isArray(data.results)) {
+    data.results.forEach(function (result) {
+      if (result && Array.isArray(result.subjects)) {
+        result.subjects.forEach(function (item) { out.push(item); });
+      }
+    });
+  }
+  return out;
+}
+
+async function mobileDetail(ctx, subjectId) {
+  const json = await mobileRequest(ctx, '/wefeed-mobile-bff/subject-api/get?subjectId=' + encodeURIComponent(subjectId), { method: 'GET' });
+  return unwrapData(json);
+}
+
+function mobileLanguage(detail, subjectId) {
+  const dubs = detail && Array.isArray(detail.dubs) ? detail.dubs : [];
+  for (let i = 0; i < dubs.length; i += 1) {
+    const dub = dubs[i];
+    if (!dub || String(dub.subjectId || '') !== String(subjectId)) continue;
+    if (dub.original) return util.languageNames(detail.language).join(', ');
+    const named = util.languageNames(dub.lanName);
+    if (named.length) return named.join(', ');
+    const coded = util.languageNames(dub.lanCode);
+    if (coded.length) return coded.join(', ');
+    return '';
+  }
+  return '';
+}
+
+function mobileStreamsFromDetail(detail, ref) {
+  const out = [];
+  const seen = {};
+  const language = mobileLanguage(detail, ref.id) || ref.language || '';
+  const subtitles = subtitlesOf(detail && detail.subtitles);
+  const detectors = detail && Array.isArray(detail.resourceDetectors) ? detail.resourceDetectors : [];
+  detectors.forEach(function (detector) {
+    const rungs = detector && Array.isArray(detector.resolutionList) ? detector.resolutionList : [];
+    rungs.forEach(function (rung) {
+      if (!rung || Number(rung.requireMemberType)) return;
+      const url = String(rung.resourceLink || '');
+      if (!url || isNoticeUrl(url)) return;
+      const height = Number(rung.resolution) || 0;
+      if (!height || util.isKnownBelowFloor(height, FLOOR)) return;
+      const key = height + '|' + url.split('?')[0];
+      if (seen[key]) return;
+      seen[key] = true;
+      const stream = {
+        provider: module.exports.name,
+        url: url,
+        type: /\.m3u8(?:$|[?#])/i.test(url) ? 'hls' : /\.mpd(?:$|[?#])/i.test(url) ? 'dash' : 'mp4',
+        quality: util.qualityLabel(height),
+        height: height,
+        language: language,
+        size: sizeLabel(rung.size),
+        title: '',
+        headers: { Referer: MOBILE_REFERER, 'User-Agent': MOBILE_UA },
+      };
+      if (subtitles.length) stream.subtitles = subtitles;
+      out.push(stream);
+    });
+  });
+  return out;
+}
+
 function seasonRangeOf(rawTitle) {
   const match = String(rawTitle).match(SEASON_RE);
   if (!match) return { start: 0, end: 0 };
@@ -235,14 +485,17 @@ function cleanTitle(rawTitle) {
   return text.replace(SEASON_SUFFIX_RE, '').replace(/\s+/g, ' ').trim();
 }
 
-function matchSubjects(items, titles) {
+function matchSubjects(items, titles, type) {
   const wanted = (Array.isArray(titles) ? titles : [titles])
     .map(normTitle)
     .filter(Boolean);
   if (!wanted.length) return [];
+  const wantedType = type === 'tv' || type === 'series' ? 2 : type === 'movie' ? 1 : 0;
   const out = [];
-  items.forEach(function (item) {
+  (Array.isArray(items) ? items : []).forEach(function (item) {
     if (!item || typeof item !== 'object') return;
+    const itemType = Number(item.subjectType) || 0;
+    if (wantedType && itemType && itemType !== wantedType) return;
     const id = String(item.subjectId || '');
     if (!id) return;
     const rawTitle = String(item.title || '');
@@ -257,6 +510,28 @@ function matchSubjects(items, titles) {
     });
   });
   return out;
+}
+
+function combinedSubjects(webItems, mobileItems, titles, type) {
+  const merged = [];
+  const byId = {};
+  function add(ref, web) {
+    const prev = byId[ref.id];
+    if (!prev) {
+      byId[ref.id] = { ref: ref, web: web, mobile: !web };
+      merged.push(byId[ref.id]);
+      return;
+    }
+    prev.web = prev.web || web;
+    prev.mobile = prev.mobile || !web;
+    if (!prev.ref.detailPath && ref.detailPath) prev.ref.detailPath = ref.detailPath;
+    if (!prev.ref.language && ref.language) prev.ref.language = ref.language;
+  }
+  matchSubjects(webItems, titles, type).forEach(function (ref) { add(ref, true); });
+  matchSubjects(mobileItems, titles, type).forEach(function (ref) { add(ref, false); });
+  return merged.map(function (entry) {
+    return Object.assign({}, entry.ref, { web: entry.web, mobile: entry.mobile });
+  });
 }
 
 function streamHeight(entry) {
@@ -300,7 +575,7 @@ function streamKey(stream) {
   return (Number(stream && stream.height) || 0) + '|' + (file || path);
 }
 
-async function subjectStreams(ref, baseHeaders, type, seasonKey, episodeKey, ctx) {
+async function webSubjectStreams(ref, baseHeaders, type, seasonKey, episodeKey, ctx) {
   const net = ctx.http || http;
   let detailPath = ref.detailPath;
   if (!detailPath) {
@@ -403,6 +678,44 @@ async function subjectStreams(ref, baseHeaders, type, seasonKey, episodeKey, ctx
   return out;
 }
 
+async function mobileSubjectStreams(ref, ctx) {
+  if (!ref || !ref.id) return [];
+  const detail = await mobileDetail(ctx, ref.id);
+  if (!detail || !detail.resourceDetectors) return [];
+  return mobileStreamsFromDetail(detail, ref);
+}
+
+async function subjectStreams(ref, baseHeaders, type, seasonKey, episodeKey, ctx) {
+  const jobs = [];
+  if (ref.web && baseHeaders) {
+    jobs.push(webSubjectStreams(ref, baseHeaders, type, seasonKey, episodeKey, ctx));
+  }
+  if (ref.mobile && type === 'movie') {
+    jobs.push(mobileSubjectStreams(ref, ctx));
+  }
+  if (!jobs.length) return [];
+  const settled = await Promise.allSettled(jobs);
+  const out = [];
+  const seen = {};
+  settled.forEach(function (job) {
+    if (job.status !== 'fulfilled' || !Array.isArray(job.value)) return;
+    job.value.forEach(function (stream) {
+      if (!stream || !stream.url) return;
+      const key = streamKey(stream);
+      const prev = seen[key];
+      if (prev) {
+        if (!prev.language && stream.language) prev.language = stream.language;
+        if (!prev.size && stream.size) prev.size = stream.size;
+        if (!prev.subtitles && stream.subtitles) prev.subtitles = stream.subtitles;
+        return;
+      }
+      seen[key] = stream;
+      out.push(stream);
+    });
+  });
+  return out;
+}
+
 function cloudFrontCookie(signCookie) {
   if (!signCookie) return '';
   const parts = String(signCookie)
@@ -452,6 +765,14 @@ module.exports._test = {
   isNoticeUrl: isNoticeUrl,
   dashManifestFromPolicy: dashManifestFromPolicy,
   matchSubjects: matchSubjects,
+  combinedSubjects: combinedSubjects,
+  mobileCanonicalUrl: mobileCanonicalUrl,
+  mobileSignature: mobileSignature,
+  mobileLanguage: mobileLanguage,
+  mobileStreamsFromDetail: mobileStreamsFromDetail,
+  searchMobile: searchMobile,
+  mobileDetail: mobileDetail,
+  fetchMobileBearer: fetchMobileBearer,
   seasonEndOf: seasonEndOf,
   seasonRangeOf: seasonRangeOf,
   declaredAudio: declaredAudio,

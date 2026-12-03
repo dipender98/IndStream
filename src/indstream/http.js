@@ -379,7 +379,7 @@ function requestH2Once(url, options) {
     req.on('error', function (error) {
       finish(failure(url, error && error.message ? error.message : 'request error'));
     });
-    req.end();
+    req.end(opts.body != null ? String(opts.body) : undefined);
   });
 }
 
