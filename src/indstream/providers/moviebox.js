@@ -61,6 +61,13 @@ const BRACKET_REMOVE_RE = /\s*[\(\[][^)\]]*[\)\]]/g;
 const DASH_LANGUAGE_RE = /\s*[-–—]\s*([A-Za-z][A-Za-z\s]{1,24})$/;
 const FLOOR = 720;
 const CAPTION_LIMIT = 24;
+// Upstream rejects stream endpoints outside its allowed region; forward a
+// region-accepted source IP (override with MOVIEBOX_XFF_IP).
+const REGION_FORWARD_IP = process.env.MOVIEBOX_XFF_IP || '1.1.1.1';
+const REGION_HEADERS = {
+  'X-Forwarded-For': REGION_FORWARD_IP,
+  'X-Real-IP': REGION_FORWARD_IP,
+};
 
 module.exports = {
   id: 'moviebox',
@@ -185,7 +192,7 @@ async function searchItems(baseHeaders, title, subjectType, ctx) {
 }
 
 function headersFor(token) {
-  return {
+  return Object.assign({
     'X-Client-Info': '{"timezone":"Africa/Nairobi"}',
     'Accept-Language': 'en-US,en;q=0.5',
     Accept: 'application/json',
@@ -194,7 +201,7 @@ function headersFor(token) {
     Connection: 'keep-alive',
     Authorization: 'Bearer ' + token,
     'User-Agent': http.DEFAULT_UA,
-  };
+  }, REGION_HEADERS);
 }
 
 async function fetchBearer(forceRefresh, ctx) {
@@ -202,6 +209,7 @@ async function fetchBearer(forceRefresh, ctx) {
   const net = (ctx && ctx.http) || http;
   const res = await net.request(BASE + '/wefeed-h5api-bff/app/get-latest-app-pkgs?app_name=moviebox', {
     timeoutMs: 8000,
+    headers: Object.assign({}, REGION_HEADERS),
   });
   const xUser = res.headers && res.headers.get ? res.headers.get('x-user') : '';
   if (!xUser) return null;
@@ -254,7 +262,7 @@ function mobileSignature(method, url, ts) {
 }
 
 function mobileHeaders(url, method, ts, token) {
-  const headers = {
+  const headers = Object.assign({
     'User-Agent': MOBILE_UA,
     Accept: 'application/json',
     'Content-Type': 'application/json; charset=utf-8',
@@ -262,7 +270,7 @@ function mobileHeaders(url, method, ts, token) {
     'x-tr-signature': mobileSignature(method, url, ts),
     'x-client-info': MOBILE_CLIENT_INFO,
     'x-client-status': '0',
-  };
+  }, REGION_HEADERS);
   if (token) headers.Authorization = 'Bearer ' + token;
   return headers;
 }

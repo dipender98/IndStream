@@ -108,6 +108,18 @@ path (live probes 2026-12-03):
   links cannot be rehosted. This looks like per-host/per-IP rate limiting rather than
   dead links, but end-to-end playback across diverse titles could not be re-confirmed
   from here. Kept in the source list, NOT Recommended until a clean probe run.
+- **Region lock + fix (2026-12-03):** from non-allowed regions (e.g. Fly `iad`, US;
+  verified on the production machine) `subject/search` still answers 200 but
+  `subject/download`/`subject/play` return HTTP 403 `invalid region`, and every signed
+  mobile host returns 403 `Service not available in current region`, so 0 streams are
+  emitted. Sending `X-Forwarded-For` + `X-Real-IP` with a region-accepted IP restores
+  200 on both web and mobile (verified on Fly `iad`; `1.1.1.1`/`1.6.0.1`/`14.139.0.1`/
+  `117.192.0.1`/`157.32.0.1`/`49.32.0.1`/an IN address work, `8.8.8.8`/`103.4.14.1`
+  do not; `X-Client-Info`/`CF-IPCountry` do not). Provider now sends these headers;
+  `MOVIEBOX_XFF_IP` overrides the default. The mobile `x-tr-signature` must keep an
+  empty body-length/body-hash over `requestH2` (sister-repo body-hash variant -> 407
+  Signature invalid; HTTP/1.1 POST -> failure; verified 200/17 items over `requestH2`).
+  Emitted 1080p re-verified HTTP 206 `video/mp4` + seekable.
 
 | multimovies | `multimovies.wtf/` | 2026-11-19 evidence (second pass): it is an ad/landing page whose links go to the "main" site `m1.multimovies.courses`. That domain initially failed DNS (ISP-level block, like netmirror's court-order intercept), but with working resolution it is **live**: homepage/search/`/movie/<slug>`/`/download/<slug>` all return 200 from this machine, and the HubCloud mirror chain resolves to real direct files (e.g. The Odyssey: 1080p "making-of" doc at pixeldrain `api/file/`, HTTP 206). TV pages render "No download mirrors found" for most episodes | Added as `multimovies` (opt-in, not Recommended — ISP-DNS-sensitive, spotty mirror coverage, Indian/anime catalogue). Watch player servers are browser-iframe embeds and are not emitted. |
 | multinime | `multinime.site/` | HTTP 200, anime-only site ("Watch Anime Online Free") | Alive but not probed as a provider; would need its own probe cycle before any use. |
