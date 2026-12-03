@@ -6,6 +6,8 @@ Read this **before** researching, testing, adding or replacing any stream provid
   underlying issue is fixed, recorded in the commit/notes.
 - When you reject a source, record it here with the reason and the evidence you saw.
 - "Rejected" means rejected for now / at the recorded time, not necessarily forever.
+- Providers that are currently used/live in the addon are not listed here,
+  regardless of whether their upstream is dead or alive.
 - Evidence marked "Indflix research" was recorded in `dipender98/Indflix` (IndStream plugin);
   it was not re-verified on this machine unless a row is marked "local probe".
 
@@ -13,62 +15,9 @@ Read this **before** researching, testing, adding or replacing any stream provid
 
 | Provider | Endpoint | Result | Why not used |
 |---|---|---|---|
-| bingr | `api.bingr.one/api/stream` and `api.bingr.st/api/stream` | HTTP 403 from **all 11** servers (fresh probe 2026-11-19; `bingr.one` itself returns HTTP 200) | Blocked/forbidden from this network (Cloudflare-style). Not a code bug. |
-| netmirror | `net79.cc` | 2026-11-19: upstream intermittently serves an ISP court-orders intercept page (HTTP 200, `<iframe src="…/court-orders">`) instead of JSON (observed 7/8 requests); a short retry fixes it. Current status: works here with retries. 2026-12-03: `/api/variants-tmdb/...` (dub list) flakes independently of `/api/embed-tmdb/...`; each endpoint must be retried independently or dub languages silently vanish, leaving only original/English streams (reproduced with a 50%/70% injected-flakiness harness against live `net79.cc`; fixed in `netmirror.js`). `* sub` variants are separate files but carry `lang=und` audio (ffprobe-verified), so they are not treated as other-language audio. `esla dub`/`ptbr dub` variants exist but `esla`/`ptbr` are not canonical ISO/IANA language codes in this project or sister repo; left unmapped rather than guessing. Known-height streams below 720p are dropped at the provider. | Region/ISP-level flakiness, not a code fix; handled by retrying. |
+| bingr | `api.bingr.one/api/stream` and `api.bingr.st/api/stream` | HTTP 403 from **all 11** servers (fresh probe 2026-11-19; `bingr.one` itself returns HTTP 200) | Blocked/forbidden from this network (Cloudflare-style). Not a code bug. **Removed fully on 2026-12-03 at the owner's request** (re-probed this day: `api.bingr.one/api/stream` returns HTTP 403 Cloudflare challenge). |
 | hubdrive | `hubdrive.blog/file/<id>` | HTTP 200 but page says “File not found !” | File host is dead; `hubdrive` links can never carry playable media. HdHub filters them out. |
 | hubcloud | `pixel.hubcloud.mov/?id=…`, `gpdl.hubcloud.mov/?id=…` | HTTP 500 (redirects to `pixel.rohitkiskk.workers.dev`) | 10Gbps “download only” host is dead server-side; filtered out. |
-
-`hdhub` (`hdhub.thevolecitor.qzz.io`) is **no longer rejected**: on 2026-11-19 it returned
-usable streams for several titles (Oppenheimer 5, John Wick 3, Stranger Things 10),
-while Inception's only upstream links are the dead hubdrive/hubcloud hosts, so Inception
-yields nothing usable. The endpoint labels each stream as coming from `HdHub` or
-`4KHDHub`; IndStream tags the rendered name with that actual source.
-
-`vidrift` is **no longer rejected** (local probe this machine). The old failure was
-HTTP transport, not a dead source: `embed.vidrift.net` answers HTTP 403 (Cloudflare
-"Attention Required") to HTTP/1.1 with a browser UA, but **HTTP/2 with only a
-`Referer` header returns 200**. `POST/GET /embed/movie/:id`, `/embed/tv/:id/:s/:e`
-(then `var embedMeta`) and `/api/source/<...>?token=…&provider=titan|atlas|lyra|orion&parent=…`
-all answer 200 over HTTP/2. Verified ≥720p playable renditions (titan 720, atlas 1080)
-via media-playlist HTTP 206 for Inception, John Wick, Stranger Things S1E1. Provider
-emits ≤720p-capped `maxRes`/rung heights and drops streams it knows are <720p.
-
-`atlantic` is **no longer rejected** (local probe this machine). JSON APIs
-`stream.hls.lol/{vidbox,q62,moscow,mbox,play4u}` and `cdn.hls.lol/content/movie/:id`
-return HTTP 403 to HTTP/1.1 but **HTTP/2 with only `Referer: https://atlantic.st/`
-returns 200 JSON**; emitted media (mbox `*.mp4`, signed `totallyacdn.cc/...m3u8`)
-answers HTTP 206. The `moscow` `ms_` AES-GCM URL currently fails `decryptMsUrl`
-(rotated key); provider does not depend on it. `vidbox`→502, `q62`→`{media:"retard"}`,
-`play4u`→403 are simply skipped. Verified 720p/1080p multi-language tracks for
-Inception, John Wick, Stranger Things S1E1.
-
-Shared mechanism: `src/indstream/http.js` `requestH2`/`get2Text`/`get2Json` (Node
-`http2`, minimal headers, HTTP/1.1 fallback only when the HTTP/2 connection itself
-fails).
-
-`7movies` (`7movies.ws`) is **live and added as `7movies`** (local probe this
-machine, shapes cross-checked against Indflix `SevenMoviesResolver`).
-`GET /api/downloads?type=movie&id=<tmdb>` and `...type=tv&id=<tmdb>&season=<s>&episode=<e>`
-return `{rows:[{file,quality,size,languages,token,source}]}`; `GET /api/downloads/file?t=<token>`
-returns `{url}` (usually `video-downloads.googleusercontent.com`, sometimes
-`r2.cloudflarestorage.com`, container MKV/MP4; HTTP 200). Known `quality` <720p
-dropped; ≥720p multi-language rows emitted. These are direct **download** files;
-observed `200 OK` without `Content-Range` on a `Range` probe (seekability depends
-on the upstream host — use the addon's hide-non-seekable filter if needed). Added
-as `7movies`, not Recommended.
-
-`vegamovies.latino` (the Vegamovies 3 host Vegamovies redirects via
-`new1.vegamovies.lease`/`new2.vegamovies.futbol`, all of which redirect to latino now) is
-**live and works** (local probes 2026-11-19). `/ts-search.php?q=...` returns a Typesense
-JSON doc with `found`/`hits[].document` (post_title, permalink, imdb_id, category). Searching
-needs the exact library spelling (e.g. `bahubali` worked, `The Odyssey` worked). Post pages
-pull in a `h5` → `download` pairs; gateways are `nexdrive.beer/genxfm…`; resolution chain is
-nexdrive → `fastdl.beer/embed?download=…` or `vcloud.my/<id>` → `r2.cloudflarestorage.com`
-or `.r2.dev` direct files (e.g. Spider-Man Across the Spider-Verse 2160p 20 GB TMDb 9362722;
-The Odyssey 2160p 5.9-8.5 GB TMDb 1368337; The Animal 720p TMDb 10681). 4K direct files are
-playable from this machine (HTTP 206 ranges verified). The Vegamovies provider uses those
-chains; `new1.vegamovies.lease`/`new2.vegamovies.futbol` keep redirecting to the live host
-(the resolver follows redirects automatically and probes seeds for the healthy one each pass).
 
 `movies4u` (`new8.movies4u.garden`, lookup API + h4/`downloads-btns-div` HTML structure,
 same family the Indflix plugin uses) is **live and works** (local probes 2026-11-19):
@@ -88,40 +37,12 @@ Notes recorded while adding it as the `movies4u` provider:
   button are still dead; `hubFileButtons` drops gpdl/hubcloud links.
 - `dl.netflix-india.workers.dev` returned HTTP 403 from this machine (2026-11-19 probe).
 
-`moviebox` (`h5-api.aoneroom.com` web API plus the signed mobile API on
-`api*.aoneroom.com`) is **alive and emitting streams**, but coverage depends on the
-path (live probes 2026-12-03):
+## Removed / rejected sources
 
-- The web search ranking is degraded: exact titles such as Interstellar, Dune: Part
-  Two, The Matrix, Game of Thrones and Loki are missing from pages 1-5 while other
-  titles resolve normally. The signed mobile API still returns the missing movies, so
-  the provider now merges mobile movie search/detail with the web path.
-- Mobile TV resources return the same notice file for every episode
-  (`macdn.aoneroom.com/other/...`), so mobile is used for movies only; TV stays on the
-  web path. TV titles absent from the web index remain unavailable.
-- Dune: Part Two exposes only 360/480 rungs on the mobile path, so the 720p floor
-  filters them and nothing is emitted for it.
-- CDN playback from this machine: Inception 1080p returned HTTP 206 `video/mp4`
-  (bcdnxw) on 2026-12-03, and The Matrix mobile rungs on bcdn returned 206 earlier the
-  same day. After heavy probing, bcdn links returned nginx HTTP 429 (185-byte page, no
-  Retry-After) while bcdnxw still played; rewriting the host returns 403, so signed
-  links cannot be rehosted. This looks like per-host/per-IP rate limiting rather than
-  dead links, but end-to-end playback across diverse titles could not be re-confirmed
-  from here. Kept in the source list, NOT Recommended until a clean probe run.
-- **Region lock + fix (2026-12-03):** from non-allowed regions (e.g. Fly `iad`, US;
-  verified on the production machine) `subject/search` still answers 200 but
-  `subject/download`/`subject/play` return HTTP 403 `invalid region`, and every signed
-  mobile host returns 403 `Service not available in current region`, so 0 streams are
-  emitted. Sending `X-Forwarded-For` + `X-Real-IP` with a region-accepted IP restores
-  200 on both web and mobile (verified on Fly `iad`; `1.1.1.1`/`1.6.0.1`/`14.139.0.1`/
-  `117.192.0.1`/`157.32.0.1`/`49.32.0.1`/an IN address work, `8.8.8.8`/`103.4.14.1`
-  do not; `X-Client-Info`/`CF-IPCountry` do not). Provider now sends these headers;
-  `MOVIEBOX_XFF_IP` overrides the default. The mobile `x-tr-signature` must keep an
-  empty body-length/body-hash over `requestH2` (sister-repo body-hash variant -> 407
-  Signature invalid; HTTP/1.1 POST -> failure; verified 200/17 items over `requestH2`).
-  Emitted 1080p re-verified HTTP 206 `video/mp4` + seekable.
-
-| multimovies | `multimovies.wtf/` | 2026-11-19 evidence (second pass): it is an ad/landing page whose links go to the "main" site `m1.multimovies.courses`. That domain initially failed DNS (ISP-level block, like netmirror's court-order intercept), but with working resolution it is **live**: homepage/search/`/movie/<slug>`/`/download/<slug>` all return 200 from this machine, and the HubCloud mirror chain resolves to real direct files (e.g. The Odyssey: 1080p "making-of" doc at pixeldrain `api/file/`, HTTP 206). TV pages render "No download mirrors found" for most episodes | Added as `multimovies` (opt-in, not Recommended — ISP-DNS-sensitive, spotty mirror coverage, Indian/anime catalogue). Watch player servers are browser-iframe embeds and are not emitted. |
+| Provider | Endpoint | Result | Why not used |
+|---|---|---|---|
+| vidly | `vidly.pro/embed/...` + `rousav.tech` | live, HLS with multi-audio | **Removed fully at owner's request** — duplicate backend of `vidbolt`: both resolve to the same `img.rousav.tech`/`gzip.rousav.tech` streams (identical URL, query-stripped in dedupe). Head-to-head on 5 titles `vidbolt` was faster (188→542, 33→532, 475→825, 446→2383, 248→1627 ms), same heights/languages, both seekable, and `vidbolt` also returns a signed `?api_key`, inline `master` and server fallback. Keep `vidbolt`. |
+| multimovies | `multimovies.wtf/` | 2026-11-19 evidence (second pass): it is an ad/landing page whose links go to the "main" site `m1.multimovies.courses`. That domain initially failed DNS (ISP-level block, like netmirror's court-order intercept), but with working resolution it is **live**: homepage/search/`/movie/<slug>`/`/download/<slug>` all return 200 from this machine, and the HubCloud mirror chain resolves to real direct files (e.g. The Odyssey: 1080p "making-of" doc at pixeldrain `api/file/`, HTTP 206). TV pages render "No download mirrors found" for most episodes | **Removed at the owner's request (full removal — provider, registry, frontend, tests).** Reason: it covers/provides the same streams as 4KHDHub/HdHub, which are already in the source list. Do not re-add without a fresh owner decision. Watch player servers were browser-iframe embeds and were not emitted. |
 | multinime | `multinime.site/` | HTTP 200, anime-only site ("Watch Anime Online Free") | Alive but not probed as a provider; would need its own probe cycle before any use. |
 
 `vidout` (TMDB-keyed HLS catalogue backed by a GitHub repo, surfaced through a
@@ -135,7 +56,23 @@ reset). `#`-fragment links are embed pages, never direct streams; the provider
 only emits a line whose fetched body starts with `#EXTM3U`. No 2160p variant was
 observed in any probed playlist (max 1080p; heights come from the manifest, never
 guessed). It is added as `vidout` — opt-in, **not Recommended** (multi-audio
-Hindi-default catalogue; Indian/anime-title heavy).
+Hindi-default catalogue; Indian/anime-title heavy). **Status at removal
+(2026-12-03): working / verified live.** It was **removed fully at the user's
+request despite that working status** — a same-day local probe still returned
+playable HLS from this machine (master playlist 200, media playlist 200, segment
+200 `video/MP2T` ~1 MB; e.g. The Odyssey TMDB 1368337 and GOT S1). Do not re-add
+without a fresh owner decision.
+
+## Source candidates tested but not added (2026-12-03, this machine)
+
+| Candidate | Endpoint | Result | Why not added |
+|---|---|---|---|
+| Bollyflix | `new1.bollyflix.tours` | Search 200 in 46–298 ms, large dual/multi-audio catalogue; all 11 sampled `fastdlserver.site` gateways redirected to `new10.gdflix.io` | Final files unusable from here: `busycdn.instadl.rest` HTTP 500 "Failed to retrieve download link", `drivebot.sbs` unreachable, `linksmod → gofile` 401 `error-notPremium`. No playable stream. |
+| Rogmovies (FSL) | `rogmovies.beauty` | `ts-search.php` 200 in ~400 ms; exact-title hits poor (Inception, Stranger Things absent) | `nexdrive → fastdl → video-downloads.googleusercontent.com` returned HTTP 400 / hung; no vcloud/R2 path in the probed posts. Same slow-Google problem as the removed `hindmoviez`. |
+| Moviesmod / Moviesleech | `moviesmod.free`, `moviesleech.help` | Search 200 in 72–345 ms, large dual-audio catalogue | Post → index chains end at ad shorteners (`en.thenaukriadda.in`, `lakberendezom.com`, `gdrivepro.xyz`); zero direct file URLs found. |
+| ZinkMovies | `new2.zinkmovies.casa` | Search/post 200 | Links point to HubCloud (dead per above) and MoviesDrive clones; HubCloud family is excluded by the distinct-backend requirement. |
+| NetNaija | `netnaija.film` | Resolver inspected; not live-probed | Uses the same `aoneroom` API as the existing `moviebox` source, so it is not a distinct backend. |
+| CineVood, M4UFree, FilmyCab, DudeFilms, MovieNestBD, SkyMoviesHD, Banglaplex | various | Home/search 200 in 106–1784 ms | Embeds, Telegram links or protected shorteners only; no direct playable files from the probed pages. |
 
 ## Source candidates tested but not added (2026-11-19, this machine)
 
@@ -148,23 +85,15 @@ Hindi-default catalogue; Indian/anime-title heavy).
 Probe titles used: Inception, John Wick, Stranger Things (normal); Your Name, Spirited Away,
 Attack on Titan (anime). Rule applied: 0 streams = down, ≥1 stream = up.
 
-`moviesdrive` is **no longer rejected** (fresh probe 2026-11-26, this machine). The
-earlier `.buzz` parked-domain finding no longer applies: `new5.moviesdrive.cyou`
-serves live search (`/search/<title>/`) and post pages, and downloads resolve via
-`mdrive.lol/archive/<id>` → HubCloud → Pixeldrain. Inception 4K/1080p and Stranger
-Things S1E1 1080p/720p returned Pixeldrain files with HTTP 206 ranges. It is added
-as `moviesdrive` — opt-in, **not Recommended**, because Pixeldrain throughput here
-measured ~1.2–1.6 Mbps. `workers.dev` mirrors are skipped (Google Drive quota 403)
-and `gpdl*.hubcloud.mov` links are skipped (dead/unstable).
-
 `hindmoviez` (`hindmovie.one` → `v5.hindmovie.im`) is **live** (fresh probe
 2026-11-26, this machine). Search, post quality headings, `mvlink.blog` index
 pages and `hshare.lol` work; GDShine resolves to `lh3.googleusercontent.com`
 files and GDirect to `video-downloads.googleusercontent.com`. Inception 1080p and
 Stranger Things S1E1 4K/1080p were returned. Index IDs can be recycled to other
-titles, so each index page title is validated before use. It is added as
-`hindmoviez` — opt-in, **not Recommended**, because Google direct downloads were
-slow (~130–600 KB/s) from this machine.
+titles, so each index page title is validated before use. **Removed at the
+owner's request (full removal — provider, registry, frontend, tests)** because
+it is slow; Google direct downloads measured ~130–600 KB/s from this machine.
+Do not re-add without a fresh owner decision.
 
 ## Indflix researched-and-rejected list (imported 2026-11-18, attribution: dipender98/Indflix `RejectedServers.kt`)
 

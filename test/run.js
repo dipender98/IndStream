@@ -18,22 +18,18 @@ const racer = require('../src/indstream/racer');
 const cacheLib = require('../src/indstream/cache');
 const hdhub = require('../src/indstream/providers/hdhub');
 const vidrift = require('../src/indstream/providers/vidrift');
-const bingr = require('../src/indstream/providers/bingr');
 const moviebox = require('../src/indstream/providers/moviebox');
 const hub4k = require('../src/indstream/providers/hub4k');
 const netmirror = require('../src/indstream/providers/netmirror');
 const atlantic = require('../src/indstream/providers/atlantic');
 const vegamovies = require('../src/indstream/providers/vegamovies');
-const vidly = require('../src/indstream/providers/vidly');
 const vidbolt = require('../src/indstream/providers/vidbolt');
 const wecollege = require('../src/indstream/providers/wecollege');
 const movy = require('../src/indstream/providers/movy');
 const vidy = require('../src/indstream/providers/vidy');
 const vidlink = require('../src/indstream/providers/vidlink');
-const vidout = require('../src/indstream/providers/vidout');
-const multimovies = require('../src/indstream/providers/multimovies');
+const gdmirror = require('../src/indstream/providers/gdmirror');
 const moviesdrive = require('../src/indstream/providers/moviesdrive');
-const hindmoviez = require('../src/indstream/providers/hindmoviez');
 const allanime = require('../src/indstream/providers/allanime');
 const hianime = require('../src/indstream/providers/hianime');
 const animeworld = require('../src/indstream/providers/animeworld');
@@ -184,7 +180,7 @@ test('parseSizeBytes reads declared sizes and leaves unknown empty', function ()
 });
 test('displayName prism-style naming', function () {
   assert.strictEqual(util.displayName('4KHDHub', 'Hindi, English', null, '65.95GB', ''), '4KHDHub (🇮🇳 Hindi, 🇬🇧 English) 65.95GB');
-  assert.strictEqual(util.displayName('Bingr', 'Original', null, '', ''), 'Bingr (Original)');
+  assert.strictEqual(util.displayName('Sample', 'Original', null, '', ''), 'Sample (Original)');
   assert.strictEqual(util.displayName('MovieBox', '', null, '', ''), 'MovieBox (Unknown)');
 });
 test('episodeMatches/episodeOrSeason', function () {
@@ -203,6 +199,17 @@ test('episodeMatches/episodeOrSeason', function () {
   assert.strictEqual(tv[0].heading, 'S01E05 720p');
   const movie = util.episodeOrSeason(groups, function (g) { return g.heading; }, 'movie', 0, 0);
   assert.strictEqual(movie.length, 3);
+});
+test('parseHlsMaster reads heights and audio languages', function () {
+  const master = '#EXTM3U\n' +
+    '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio0",NAME="Hindi",LANGUAGE="hi",DEFAULT=YES,URI="a1.txt"\n' +
+    '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio0",NAME="English",LANGUAGE="en",DEFAULT=NO,URI="a2.txt"\n' +
+    '#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=852x480,AUDIO="audio0"\nv1.txt\n' +
+    '#EXT-X-STREAM-INF:BANDWIDTH=2,RESOLUTION=1920x1080,AUDIO="audio0"\nv2.txt\n';
+  const parsed = util.parseHlsMaster(master);
+  assert.strictEqual(parsed.height, 1080);
+  assert.deepStrictEqual(parsed.languages, ['Hindi', 'English']);
+  assert.strictEqual(util.parseHlsMaster('not a playlist').height, 0);
 });
 
 section('finalize');
@@ -591,6 +598,12 @@ test('external abort signal cancels a request', async function () {
     globalThis.fetch = original;
   }
 });
+test('firstSuccess uses the first valid result and tolerates failures', async function () {
+  const slow = new Promise(function (resolve) { setTimeout(function () { resolve('slow'); }, 60); });
+  assert.strictEqual(await http.firstSuccess([slow, Promise.resolve('fast')], function (v) { return v === 'fast'; }), 'fast');
+  assert.strictEqual(await http.firstSuccess([Promise.resolve('bad'), Promise.reject(new Error('down'))], function (v) { return v === 'ok'; }), null);
+  assert.strictEqual(await http.firstSuccess([], function () { return true; }), null);
+});
 
 section('hdhub');
 test('streamPath builds movie and tv paths from ids without metadata', async function () {
@@ -676,39 +689,6 @@ test('vidriftStreams falls back to evionUrl', function () {
 });
 test('vidriftStreams returns nothing for empty meta', function () {
   assert.strictEqual(vidrift._test.vidriftStreams({}).length, 0);
-});
-
-section('bingr');
-test('bingrBody shape', function () {
-  const body = bingr._test.bingrBody('s40', 'tv', '1399', 'Game of Thrones', '2011', 1, 5);
-  assert.strictEqual(body.srv, 's40');
-  assert.strictEqual(body.t, 'tv');
-  assert.strictEqual(body.query.season, 1);
-});
-test('bingrBody omits absent title metadata', function () {
-  const body = bingr._test.bingrBody('s70', 'movie', '27205', '', '', 0, 0);
-  assert.deepStrictEqual(body.query, {});
-});
-test('bingrSources parses', function () {
-  const json = JSON.stringify({ sources: [
-    { url: 'https://cdn.example.com/1080.m3u8', quality: '1080p', language: '' },
-    { url: 'not-http', quality: '720p' },
-  ] });
-  const out = bingr._test.bingrSources(json);
-  assert.strictEqual(out.length, 1);
-  assert.strictEqual(out[0].quality, '1080p');
-});
-test('isChallengeHtml rejects cloudflare pages', function () {
-  const cf = '<!DOCTYPE html><html><head><title>Attention Required! | bingr.one</title></head><body>Just a moment...</body></html>';
-  assert.strictEqual(bingr._test.isChallengeHtml(cf), true);
-  assert.strictEqual(bingr._test.isChallengeHtml('{"sources":[]}'), false);
-  assert.strictEqual(bingr._test.isChallengeHtml(''), false);
-  assert.strictEqual(bingr._test.bingrSources(cf).length, 0);
-});
-test('isBlockedResponse detects upstream challenge/throttle statuses', function () {
-  assert.strictEqual(bingr._test.isBlockedResponse({ status: 403, text: '' }), true);
-  assert.strictEqual(bingr._test.isBlockedResponse({ status: 429, text: '' }), true);
-  assert.strictEqual(bingr._test.isBlockedResponse({ status: 200, text: '{}' }), false);
 });
 
 section('moviebox');
@@ -1033,18 +1013,6 @@ test('extractDownloadGroups pairs heading with dwd-button', function () {
   assert.strictEqual(groups[1].heading.indexOf('2160p') >= 0, true);
 });
 
-section('vidly');
-test('vidlyStreamUrls extracts distinct m3u8 urls and unescapes entities', function () {
-  const html = '<script>self.__DATA__={"u":"https:\\/\\/gzip.rousav.tech\\/tv\\/ee3c2a52662960708707\\/index.m3u8?sig=a\\u0026x=1"}</script>' +
-    '<source src="https:\\/\\/gzip.rousav.tech\\/tv\\/ee3c2a52662960708707\\/index.m3u8?sig=a&x=1">';
-  const out = vidly._test.vidlyStreamUrls(html);
-  assert.strictEqual(out.length, 1);
-  assert.strictEqual(out[0], 'https://gzip.rousav.tech/tv/ee3c2a52662960708707/index.m3u8?sig=a&x=1');
-});
-test('vidlyStreamUrls returns empty for pages without streams', function () {
-  assert.strictEqual(vidly._test.vidlyStreamUrls('<html>no streams</html>').length, 0);
-});
-
 section('vidbolt');
 test('buildUrl uses tmdb ids and optional server lane', function () {
   const movie = vidbolt._test.buildUrl('movie', '27205', 0, 0, '');
@@ -1133,33 +1101,60 @@ test('toStreams returns empty for missing stream data', function () {
   assert.deepStrictEqual(vidlink._test.toStreams({ stream: { qualities: {} } }), []);
 });
 
-section('multimovies');
-test('searchCards parses cards with type, title and year', function () {
-  const html = '<article class="poster-card"><a class="poster-art" href="/movie/inception-8559" aria-label="Inception">x</a>' +
-    '<div class="poster-caption"><a href="/movie/inception-8559">Inception</a></div>' +
-    '<p class="poster-meta">2010 <span>·</span> Movie</p></article>' +
-    '<article class="poster-card"><a class="poster-art" href="/series/stranger-things-20795" aria-label="Stranger Things">x</a>' +
-    '<p class="poster-meta">2016 <span>·</span> Series</p></article>' +
-    '<article class="poster-card"><a class="poster-art" href="/other/nope" aria-label="Nope">x</a><p>2026</p></article>';
-  const cards = multimovies._test.searchCards(html);
-  assert.strictEqual(cards.length, 2);
-  assert.deepStrictEqual(cards.map(function (c) { return c.slug; }), ['inception-8559', 'stranger-things-20795']);
-  assert.strictEqual(cards[0].type, 'movie');
-  assert.strictEqual(cards[0].year, '2010');
-  assert.strictEqual(cards[1].type, 'tv');
+section('gdmirror');
+test('jsVar reads declared playback variables', function () {
+  const page = 'let FinalID = "123"; var api_url = "https://api.example.com"; const myKey = "k";';
+  assert.strictEqual(gdmirror._test.jsVar(page, 'FinalID'), '123');
+  assert.strictEqual(gdmirror._test.jsVar(page, 'api_url'), 'https://api.example.com');
+  assert.strictEqual(gdmirror._test.jsVar(page, 'missing'), '');
 });
-test('downloadPackages keeps only HubCloud mirrors with quality and size', function () {
-  const html = '<div class="dl-package-card"><div class="dl-package-quality"><svg></svg><span>1080p FHD</span></div>' +
-    '<span class="dl-size-badge">0.95 GB</span>' +
-    '<a href="https://hubcloud.ist/drive/abc123" class="dl-mirror-btn">HubCloud (Direct)</a>' +
-    '<a href="https://gofile.io/d/xyz" class="dl-mirror-btn">GoFile</a></div>' +
-    '<div class="dl-package-card"><div class="dl-package-quality"><svg></svg><span>HD WEB-DL [Hindi + English]</span></div>' +
-    '<a href="https://megaup.net/direct/file.mkv" class="dl-mirror-btn">MegaUp</a></div>';
-  const packages = multimovies._test.downloadPackages(html);
-  assert.strictEqual(packages.length, 1);
-  assert.strictEqual(packages[0].quality, '1080p FHD');
-  assert.strictEqual(packages[0].size, '0.95GB');
-  assert.deepStrictEqual(packages[0].hubUrls, ['https://hubcloud.ist/drive/abc123']);
+test('varsOf and apiUrlOf build title and episode lookups', function () {
+  const movie = gdmirror._test.varsOf('var idType = "tmdbid";', '27205', 'movie', 0, 0);
+  assert.ok(gdmirror._test.apiUrlOf(movie).indexOf('/mymovieapi?tmdbid=27205') >= 0);
+  const tv = gdmirror._test.varsOf('', '66732', 'tv', 1, 2);
+  assert.ok(gdmirror._test.apiUrlOf(tv).indexOf('/myseriesapi?tmdbid=66732&season=1&epname=2') >= 0);
+});
+test('unpack expands a packed script', function () {
+  const packed = `eval(function(p,a,c,k,e,d){while(c--)if(k[c])p=p.replace(new RegExp('\\b'+c.toString(a)+'\\b','g'),k[c]);return p}('0 1="2";',10,3,'var|b|hello'.split('|')))`;
+  assert.strictEqual(gdmirror._test.unpack(packed), 'var b="hello";');
+});
+test('hlsUrls extracts and resolves playback links', function () {
+  const page = '<script>var links={"hls4":"/stream/a/master.m3u8","hls2":"https://cdn.example.com/b.m3u8"};</script>';
+  assert.deepStrictEqual(gdmirror._test.hlsUrls(page, 'https://mirror.example.com/e/x'), [
+    'https://mirror.example.com/stream/a/master.m3u8',
+    'https://cdn.example.com/b.m3u8',
+  ]);
+});
+test('mirrorsOf decodes helper sources in priority order', function () {
+  const mresult = Buffer.from(JSON.stringify({ a: 'code-a', b: 'code-b' })).toString('base64');
+  const root = {
+    sources: {
+      a: { siteUrl: 'https://a.example/', friendlyName: 'other' },
+      b: { siteUrl: 'https://b.example/', friendlyName: 'streamhg' },
+    },
+    mresult: mresult,
+  };
+  const out = gdmirror._test.mirrorsOf(root);
+  assert.strictEqual(out[0].site, 'streamhg');
+  assert.strictEqual(out[0].url, 'https://b.example/code-b');
+  assert.deepStrictEqual(gdmirror._test.mirrorsOf({ mresult: '%%%' }), []);
+});
+test('filesOf prefers declared Hindi files', function () {
+  const out = gdmirror._test.filesOf({ data: [
+    { fileslug: 'a', filename: 'Movie 1080p English' },
+    { fileslug: 'b', filename: 'Movie 1080p Hindi English' },
+  ] });
+  assert.deepStrictEqual(out.map(function (f) { return f.slug; }), ['b', 'a']);
+});
+test('languageOf uses manifest audio before the release title', function () {
+  assert.strictEqual(gdmirror._test.languageOf({ languages: ['Hindi', 'English'] }, 'Movie Dual Audio'), 'Hindi, English');
+  assert.strictEqual(gdmirror._test.languageOf({ languages: [] }, 'Movie 2010 Hindi English 1080p'), 'Hindi, English');
+  assert.strictEqual(gdmirror._test.languageOf({ languages: [] }, 'Movie 2010 1080p WEB-DL'), '');
+});
+test('firstMediaLine and absolute resolve playlist entries', function () {
+  assert.strictEqual(gdmirror._test.firstMediaLine('#EXTM3U\n#EXT-X-VERSION:3\nseg.ts\n'), 'seg.ts');
+  assert.strictEqual(gdmirror._test.absolute('https://cdn.example.com/a/master.m3u8', 'seg.ts'), 'https://cdn.example.com/a/seg.ts');
+  assert.strictEqual(gdmirror._test.absolute('https://cdn.example.com/', '//other.example/x'), 'https://other.example/x');
 });
 
 section('moviesdrive');
@@ -1217,106 +1212,6 @@ test('archiveItems groups nested HubCloud links by episode', function () {
   assert.strictEqual(ep2.length, 1);
   assert.strictEqual(ep2[0].links.length, 1);
   assert.strictEqual(moviesdrive._test.archiveItems(markup, 'tv', 1, 3).length, 0);
-});
-
-section('hindmoviez');
-test('searchCards reads entry-title links', function () {
-  const markup =
-    '<article><h2 class="entry-title"><a class="entry-title-link" rel="bookmark" ' +
-    'href="https://v5.hindmovie.im/inception-2010-dual-audio-hindi-english-480p-720p-1080p/">' +
-    'Inception 2010 Dual Audio Hindi-English 480p 720p 1080p</a></h2></article>';
-  const posts = hindmoviez._test.searchCards(markup);
-  assert.strictEqual(posts.length, 1);
-  assert.strictEqual(posts[0].year, '2010');
-  assert.ok(posts[0].url.indexOf('inception-2010') >= 0);
-});
-test('rankPosts prefers the main series over a spin-off', function () {
-  const posts = [
-    { url: 'https://x/tales/', title: "Stranger Things: Tales from '85 (2026) Season 1 – 2", year: '2026' },
-    { url: 'https://x/main/', title: 'Stranger Things Season 1-5 Dual Audio Hindi-English', year: '' },
-  ];
-  const ranked = hindmoviez._test.rankPosts(posts, 'Stranger Things', '2016', 'tv', 1);
-  assert.deepStrictEqual(ranked.map(function (p) { return p.url; }), ['https://x/main/']);
-});
-test('postGroups keeps quality headings with index links', function () {
-  const markup =
-    '<h3>Inception 2010 Hindi-English 720p [1.2GB]</h3>' +
-    '<p><a href="https://mvlink.blog/892">Download Links</a></p>' +
-    '<h3>Inception 2010 Hindi-English 1080p [3.2GB]</h3>' +
-    '<p><a href="https://mvlink.blog/1287">Download Links</a></p>';
-  const groups = hindmoviez._test.postGroups(markup);
-  assert.strictEqual(groups.length, 2);
-  assert.strictEqual(groups[0].heading, 'Inception 2010 Hindi-English 720p [1.2GB]');
-  assert.strictEqual(groups[0].indexUrl, 'https://mvlink.blog/892');
-  assert.strictEqual(groups[1].indexUrl, 'https://mvlink.blog/1287');
-});
-test('indexFiles keeps the requested episode above the floor', function () {
-  const markup =
-    '<a href="https://hshare.lol/?id=Stranger.Things.S01E01.480p.Hindi.Eng.mkv">Episode 01</a>' +
-    '<a href="https://hshare.lol/?id=Stranger.Things.S01E01.720p.Hindi.Eng.mkv">Episode 01</a>' +
-    '<a href="https://hshare.lol/?id=Stranger.Things.S01E02.720p.Hindi.Eng.mkv">Episode 02</a>' +
-    '<a href="https://hshare.lol/?id=Stranger.Things.S01.720p.Hindi.Eng.zip">Batch Episode</a>';
-  const files = hindmoviez._test.indexFiles(markup, 'tv', 1, 1);
-  assert.strictEqual(files.length, 1);
-  assert.ok(files[0].file.indexOf('S01E01.720p') >= 0);
-  assert.strictEqual(hindmoviez._test.indexFiles(markup, 'tv', 1, 2).length, 1);
-  assert.strictEqual(hindmoviez._test.indexFiles(markup, 'tv', 1, 3).length, 0);
-});
-test('indexFiles accepts HindShare clone hosts from index pages', function () {
-  const markup =
-    '<a href="https://boldb.site/?id=3.Idiots.2009.BluRay.720p.Hindi.AAC.5.1.x264.ESub.mkv">Get Links</a>' +
-    '<a href="https://boldb.site/?id=3.Idiots.2009.BluRay.1080p.Hindi.DD.5.1.x264.ESub.mkv">Get Links</a>';
-  const files = hindmoviez._test.indexFiles(markup, 'movie', 0, 0);
-  assert.strictEqual(files.length, 2);
-  assert.strictEqual(files[0].height, 1080);
-  assert.strictEqual(files[1].height, 720);
-});
-test('indexMatches rejects a recycled index page', function () {
-  assert.strictEqual(
-    hindmoviez._test.indexMatches('Inception.(2010).1080p.Dual.Audio.(Hin-Eng).mkv (3.22 GB)', 'Inception', '2010', 'movie', 0),
-    true
-  );
-  assert.strictEqual(
-    hindmoviez._test.indexMatches('Van.der.Valk.S01.Hindi.480p (120 MB) HindShare', 'Inception', '2010', 'movie', 0),
-    false
-  );
-  assert.strictEqual(
-    hindmoviez._test.indexMatches('Stranger.Things.S01.720p.Hindi.Eng (420 MB) HindShare', 'Stranger Things', '2016', 'tv', 1),
-    true
-  );
-  assert.strictEqual(
-    hindmoviez._test.indexMatches('Stranger.Things.S01.720p.Hindi.Eng (420 MB) HindShare', 'Stranger Things', '2016', 'tv', 2),
-    false
-  );
-});
-
-section('vidout');
-test('firstHttpLine picks the first url and rejects junk', function () {
-  assert.strictEqual(
-    vidout._test.firstHttpLine('\nhttps://cdn.example.com/master.txt\n'),
-    'https://cdn.example.com/master.txt'
-  );
-  assert.strictEqual(vidout._test.firstHttpLine('nothing here'), '');
-  assert.strictEqual(vidout._test.firstHttpLine(''), '');
-});
-test('pickTvUrl maps episodes and treats blanks as missing', function () {
-  assert.strictEqual(
-    vidout._test.pickTvUrl({ '1': 'https://cdn.example.com/e1.txt', '3': '' }, 1),
-    'https://cdn.example.com/e1.txt'
-  );
-  assert.strictEqual(vidout._test.pickTvUrl({ '1': 'https://cdn.example.com/e1.txt', '3': '' }, 3), '');
-  assert.strictEqual(vidout._test.pickTvUrl(null, 1), '');
-});
-test('parseHlsMaster reads heights and audio languages', function () {
-  const master = '#EXTM3U\n' +
-    '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio0",NAME="Hindi",LANGUAGE="hi",DEFAULT=YES,URI="a1.txt"\n' +
-    '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio0",NAME="English",LANGUAGE="en",DEFAULT=NO,URI="a2.txt"\n' +
-    '#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=852x480,AUDIO="audio0"\nv1.txt\n' +
-    '#EXT-X-STREAM-INF:BANDWIDTH=2,RESOLUTION=1920x1080,AUDIO="audio0"\nv2.txt\n';
-  const parsed = util.parseHlsMaster(master);
-  assert.strictEqual(parsed.height, 1080);
-  assert.deepStrictEqual(parsed.languages, ['Hindi', 'English']);
-  assert.strictEqual(util.parseHlsMaster('not a playlist').height, 0);
 });
 
 section('allanime');
@@ -1603,7 +1498,7 @@ test('registry contract', function () {
   const ids = {};
   assert.deepStrictEqual(
     providers.PROVIDERS.map(function (provider) { return provider.id; }),
-    ['hdhub', 'vidrift', 'bingr', 'moviebox', 'hub4k', 'netmirror', 'atlantic', 'vegamovies', 'vidly', 'vidbolt', 'movy', 'vidy', 'vidlink', 'vidout', 'multimovies', 'moviesdrive', 'hindmoviez', '7movies', 'allanime', 'hianime', 'animeworld']
+    ['hdhub', 'vidrift', 'moviebox', 'hub4k', 'netmirror', 'atlantic', 'vegamovies', 'vidbolt', 'movy', 'vidy', 'vidlink', 'gdmirror', 'moviesdrive', '7movies', 'allanime', 'hianime', 'animeworld']
   );
   providers.PROVIDERS.forEach(function (provider) {
     assert.ok(provider.id, 'missing id');
@@ -1836,10 +1731,10 @@ test('lightgdrive episode tag', function () {
 });
 test('unknown release text omits spec lines instead of guessing', function () {
   const raw = { url: 'https://example.com/v.mp4', type: 'mp4', quality: '1080p', height: 1080, language: '' };
-  const out = styles.renderNameTitle({ id: 'bingr', name: 'Bingr' }, raw, { season: 0, episode: 0 }, 'lightgdrive');
+  const out = styles.renderNameTitle({ id: 'sample', name: 'Sample' }, raw, { season: 0, episode: 0 }, 'lightgdrive');
   assert.ok(out.title.indexOf('🎥') < 0);
   assert.ok(out.title.indexOf('📺') < 0);
-  assert.ok(out.title.indexOf('🔍 Bingr') >= 0);
+  assert.ok(out.title.indexOf('🔍 Sample') >= 0);
 });
 test('url file name feeds spec parsing when no release text is declared', function () {
   const raw = {
@@ -1847,7 +1742,7 @@ test('url file name feeds spec parsing when no release text is declared', functi
     type: 'mp4', quality: '2160p', height: 2160, size: '65.95 GB', language: 'Hindi, English',
   };
   const ctx = { type: 'movie', season: 0, episode: 0, meta: { title: 'Inception', year: '2010', originalLanguage: 'English' } };
-  const out = styles.renderNameTitle({ id: 'bingr', name: 'Bingr' }, raw, ctx, 'indstream');
+  const out = styles.renderNameTitle({ id: 'sample', name: 'Sample' }, raw, ctx, 'indstream');
   assert.ok(out.title.indexOf('💿 BluRay REMUX') >= 0);
   assert.ok(out.title.indexOf('🔆 DV HDR') >= 0);
   assert.ok(out.title.indexOf('🎞️ HEVC 10bit') >= 0);
@@ -1856,11 +1751,11 @@ test('url file name feeds spec parsing when no release text is declared', functi
 });
 test('opaque url with no release text yields no spec lines', function () {
   const raw = { url: 'https://cdn.example.com/master.m3u8?token=abc123', type: 'hls', quality: '1080p', height: 1080, language: '' };
-  const out = styles.renderNameTitle({ id: 'bingr', name: 'Bingr' }, raw, { type: 'movie', season: 0, episode: 0 }, 'lightgdrive');
+  const out = styles.renderNameTitle({ id: 'sample', name: 'Sample' }, raw, { type: 'movie', season: 0, episode: 0 }, 'lightgdrive');
   assert.ok(out.title.indexOf('🎥') < 0);
   assert.ok(out.title.indexOf('📺') < 0);
   assert.ok(out.title.indexOf('🎞️') < 0);
-  assert.ok(out.title.indexOf('🔍 Bingr') >= 0);
+  assert.ok(out.title.indexOf('🔍 Sample') >= 0);
 });
 test('releaseNameFromUrl takes only the last path segment', function () {
   assert.strictEqual(styles._test.releaseNameFromUrl('https://cdn.example.com/movies/Inception.mkv?x=1#frag'), 'Inception.mkv');
@@ -1910,7 +1805,7 @@ test('indstream maps each declared source to its own mark', function () {
 });
 test('indstream renders Multi beyond three audio languages and invents nothing', function () {
   const raw = { url: 'https://example.com/v.mp4', type: 'mp4', quality: '1080p', height: 1080, language: 'German, English, Spanish, French, Hindi' };
-  const out = styles.renderNameTitle({ id: 'bingr', name: 'Bingr' }, raw, { type: 'movie', season: 0, episode: 0, meta: { title: 'Inception', year: '2010' } }, 'indstream');
+  const out = styles.renderNameTitle({ id: 'sample', name: 'Sample' }, raw, { type: 'movie', season: 0, episode: 0, meta: { title: 'Inception', year: '2010' } }, 'indstream');
   assert.ok(out.title.indexOf('Lang: Multi 🌐') >= 0);
   assert.ok(out.title.indexOf('German') < 0);
   assert.ok(out.title.indexOf('💿') < 0);
@@ -1919,7 +1814,7 @@ test('indstream renders Multi beyond three audio languages and invents nothing',
 test('indstream puts the original audio language first', function () {
   const raw = { url: 'https://example.com/v.mp4', type: 'mp4', quality: '1080p', height: 1080, language: 'English, Hindi, Korean' };
   const ctx = { type: 'movie', season: 0, episode: 0, meta: { title: 'Parasite', year: '2019', originalLanguage: 'Korean' } };
-  const out = styles.renderNameTitle({ id: 'bingr', name: 'Bingr' }, raw, ctx, 'indstream');
+  const out = styles.renderNameTitle({ id: 'sample', name: 'Sample' }, raw, ctx, 'indstream');
   assert.ok(out.title.indexOf('Lang: Multi 🌐 Korean 🇰🇷 Hindi 🇮🇳 English 🇬🇧') >= 0);
 });
 test('invalid style falls back to the default signature', function () {
@@ -1981,6 +1876,13 @@ test('capOf honors the ui timeout per provider', function () {
   assert.strictEqual(racer.capOf({ raceTimeoutMs: 4321 }, {}), 4321);
   assert.strictEqual(racer.capOf({ raceTimeoutMs: 0 }, { requestTimeout: 0 }), 12000);
   assert.strictEqual(racer.capOf({ raceTimeoutMs: 9000 }, { requestTimeout: 25 }), 25000);
+});
+test('effectiveCapOf caps a user-set budget at 5s', function () {
+  assert.strictEqual(racer.effectiveCapOf({ raceTimeoutMs: 12000 }, { requestTimeout: 10 }), 5000);
+  assert.strictEqual(racer.effectiveCapOf({ raceTimeoutMs: 3000 }, { requestTimeout: 10 }), 5000);
+  assert.strictEqual(racer.effectiveCapOf({ raceTimeoutMs: 12000 }, { requestTimeout: 25 }), 5000);
+  assert.strictEqual(racer.effectiveCapOf({ raceTimeoutMs: 6000 }, {}), 6000);
+  assert.strictEqual(racer.effectiveCapOf({ raceTimeoutMs: 3000 }, { requestTimeout: 5 }), 5000);
 });
 test('default provider timeout is 10s in every layer', function () {
   assert.strictEqual(settings.getSettings().requestTimeout, 10);

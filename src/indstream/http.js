@@ -442,6 +442,27 @@ function get2Json(url, options) {
   });
 }
 
+// Resolves with the first value that passes validation; late results are ignored.
+function firstSuccess(promises, isValid) {
+  const list = Array.isArray(promises) ? promises.slice() : [];
+  return new Promise(function (resolve) {
+    if (!list.length) { resolve(null); return; }
+    let remaining = list.length;
+    let settled = false;
+    const fail = function () {
+      remaining -= 1;
+      if (!settled && remaining === 0) { settled = true; resolve(null); }
+    };
+    list.forEach(function (promise) {
+      Promise.resolve(promise).then(function (value) {
+        if (settled) return;
+        if (isValid(value)) { settled = true; resolve(value); return; }
+        fail();
+      }, fail);
+    });
+  });
+}
+
 function parallelMap(items, limit, worker) {
   const list = items || [];
   const size = Math.max(1, Math.min(limit || 4, list.length || 1));
@@ -569,5 +590,6 @@ module.exports = {
   postJson: postJson,
   postText: postText,
   parallelMap: parallelMap,
+  firstSuccess: firstSuccess,
   withTimeout: withTimeout,
 };

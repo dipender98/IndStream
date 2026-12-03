@@ -2,21 +2,17 @@
 
 const hdhub = require('./hdhub');
 const vidrift = require('./vidrift');
-const bingr = require('./bingr');
 const moviebox = require('./moviebox');
 const hub4k = require('./hub4k');
 const netmirror = require('./netmirror');
 const atlantic = require('./atlantic');
 const vegamovies = require('./vegamovies');
-const vidly = require('./vidly');
 const vidbolt = require('./vidbolt');
 const movy = require('./movy');
 const vidy = require('./vidy');
 const vidlink = require('./vidlink');
-const vidout = require('./vidout');
-const multimovies = require('./multimovies');
+const gdmirror = require('./gdmirror');
 const moviesdrive = require('./moviesdrive');
-const hindmoviez = require('./hindmoviez');
 const sevenmovies = require('./sevenmovies');
 const allanime = require('./allanime');
 const hianime = require('./hianime');
@@ -24,7 +20,7 @@ const animeworld = require('./animeworld');
 
 // Every entry is an independent provider. The racer runs them concurrently;
 // none of them knows about the others.
-const PROVIDERS = [hdhub, vidrift, bingr, moviebox, hub4k, netmirror, atlantic, vegamovies, vidly, vidbolt, movy, vidy, vidlink, vidout, multimovies, moviesdrive, hindmoviez, sevenmovies, allanime, hianime, animeworld];
+const PROVIDERS = [hdhub, vidrift, moviebox, hub4k, netmirror, atlantic, vegamovies, vidbolt, movy, vidy, vidlink, gdmirror, moviesdrive, sevenmovies, allanime, hianime, animeworld];
 
 const BY_ID = {};
 PROVIDERS.forEach(function (provider) {

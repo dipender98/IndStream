@@ -12,6 +12,14 @@ function capOf(provider, settings) {
   return Number(provider.raceTimeoutMs) || 12000;
 }
 
+// Per-provider effective budget; a user-set timeout is capped at 5s.
+function effectiveCapOf(provider, settings) {
+  const cap = capOf(provider, settings);
+  const uiMs = Number(settings && settings.requestTimeout);
+  if (Number.isFinite(uiMs) && uiMs > 0) return Math.min(cap, 5000);
+  return cap;
+}
+
 // Runs providers concurrently and resolves with partial results.
 function race(providers, context, normalize) {
   return new Promise(function (resolve) {
@@ -28,7 +36,7 @@ function race(providers, context, normalize) {
     }
 
     const caps = providers.map(function (provider) {
-      return capOf(provider, context.settings);
+      return effectiveCapOf(provider, context.settings);
     });
     const overallMs = Math.min(OVERALL_MAX_MS, Math.max.apply(null, caps) + 9000);
     const overallTimer = setTimeout(finish, overallMs);
@@ -120,5 +128,6 @@ function race(providers, context, normalize) {
 module.exports = {
   OVERALL_MAX_MS: OVERALL_MAX_MS,
   capOf: capOf,
+  effectiveCapOf: effectiveCapOf,
   race: race,
 };

@@ -32,10 +32,11 @@ module.exports = {
     const deadline = ctx.deadline || (Date.now() + (Number(ctx.timeoutMs) || 15000));
     const headers = { Referer: REFERER, Origin: ORIGIN };
 
+    const bounded = function (cap) { return Math.max(600, Math.min(cap, deadline - Date.now())); };
     async function fetchSources(only) {
       if (Date.now() >= deadline) return '';
       return net.getText(buildUrl(type, id, ctx.season, ctx.episode, only), {
-        timeoutMs: only ? 4500 : 6000,
+        timeoutMs: bounded(only ? 3500 : 5000),
         deadline: deadline,
         headers: headers,
       });
@@ -45,10 +46,9 @@ module.exports = {
     const first = await fetchSources('');
     if (hasUsableSource(first)) texts.push(first);
     if (!texts.length) {
-      const more = await http.parallelMap(SERVERS, 3, function (server) {
-        return fetchSources(server);
-      });
-      texts = (more || []).filter(hasUsableSource);
+      const jobs = SERVERS.map(function (server) { return fetchSources(server); });
+      const best = await http.firstSuccess(jobs, hasUsableSource);
+      if (best) texts.push(best);
     }
 
     const out = [];

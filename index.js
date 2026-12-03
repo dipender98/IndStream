@@ -16,21 +16,17 @@ const styles = require('./src/indstream/styles');
 
 const hdhub = require('./src/indstream/providers/hdhub');
 const vidrift = require('./src/indstream/providers/vidrift');
-const bingr = require('./src/indstream/providers/bingr');
 const moviebox = require('./src/indstream/providers/moviebox');
 const hub4k = require('./src/indstream/providers/hub4k');
 const netmirror = require('./src/indstream/providers/netmirror');
 const atlantic = require('./src/indstream/providers/atlantic');
 const vegamovies = require('./src/indstream/providers/vegamovies');
-const vidly = require('./src/indstream/providers/vidly');
 const vidbolt = require('./src/indstream/providers/vidbolt');
 const movy = require('./src/indstream/providers/movy');
 const vidy = require('./src/indstream/providers/vidy');
 const vidlink = require('./src/indstream/providers/vidlink');
-const vidout = require('./src/indstream/providers/vidout');
-const multimovies = require('./src/indstream/providers/multimovies');
+const gdmirror = require('./src/indstream/providers/gdmirror');
 const moviesdrive = require('./src/indstream/providers/moviesdrive');
-const hindmoviez = require('./src/indstream/providers/hindmoviez');
 const sevenmovies = require('./src/indstream/providers/sevenmovies');
 const allanime = require('./src/indstream/providers/allanime');
 const hianime = require('./src/indstream/providers/hianime');
@@ -42,7 +38,7 @@ const userStoreModule = require('./src/indstream/userStore');
 // identical request, so keep only a short in-flight dedupe here rather than a long TTL.
 const streamCache = streamCacheModule.createTtlCache({ ttlMs: 2000, maxEntries: 400 });
 
-const ALL_PROVIDERS = [hdhub, vidrift, bingr, moviebox, hub4k, netmirror, atlantic, vegamovies, vidly, vidbolt, movy, vidy, vidlink, vidout, multimovies, moviesdrive, hindmoviez, sevenmovies, allanime, hianime, animeworld];
+const ALL_PROVIDERS = [hdhub, vidrift, moviebox, hub4k, netmirror, atlantic, vegamovies, vidbolt, movy, vidy, vidlink, gdmirror, moviesdrive, sevenmovies, allanime, hianime, animeworld];
 
 const PORT = Number(process.env.PORT) || 8080;
 const HOST = process.env.HOST || '0.0.0.0';

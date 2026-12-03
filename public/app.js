@@ -1,21 +1,17 @@
 const PROVIDERS = [
   { id: 'hdhub', name: 'HdHub4u', mark: 'H4', tags: ['4K', '1080p', 'Multi-Audio', 'Stream', 'Download', 'Very Fast'] },
   { id: 'vidrift', name: 'Vidrift', mark: 'VR', tags: ['1080p', 'Stream', 'Very Fast'] },
-  { id: 'bingr', name: 'Bingr', mark: 'BG', tags: ['1080p', 'Stream', 'Download', 'Fast'] },
   { id: 'moviebox', name: 'MovieBox', mark: 'MB', tags: ['4K', '1080p', 'Multi-Audio', 'Stream', 'Download'] },
   { id: 'hub4k', name: '4KHDHub', mark: '4K', tags: ['4K', '1080p', 'Multi-Audio', 'Stream', 'Download'] },
   { id: 'netmirror', name: 'NetMirror', mark: 'NM', tags: ['Multi-Audio', 'Stream', 'Download', 'Fast'] },
   { id: 'atlantic', name: 'Atlantic', mark: 'AT', tags: ['1080p', 'Multi-Audio', 'Stream', 'Very Fast'] },
   { id: 'vegamovies', name: 'Vegamovies', mark: 'VG', tags: ['4K', 'Multi-Audio', 'Download', 'Slow'] },
-  { id: 'vidly', name: 'Vidly', mark: 'VL', tags: ['1080p', 'Stream', 'Fast'] },
   { id: 'vidbolt', name: 'VidBolt', mark: 'VB', tags: ['4K', '1080p', 'Multi-Audio', 'Stream', 'Fast'] },
   { id: 'movy', name: 'Movy', mark: 'MV', tags: ['4K', '1080p', 'Multi-Audio', 'Stream', 'Fast'] },
   { id: 'vidy', name: 'Vidy', mark: 'VD', tags: ['4K', '1080p', 'Multi-Audio', 'Stream', 'Fast'] },
   { id: 'vidlink', name: 'VidLink', mark: 'VK', tags: ['1080p', 'Stream', 'Very Fast'] },
-  { id: 'vidout', name: 'VidOut', mark: 'VO', tags: ['1080p', 'Multi-Audio', 'Stream', 'Fast'] },
-  { id: 'multimovies', name: 'MultiMovies', mark: 'MM', tags: ['1080p', 'Multi-Audio', 'Download', 'Slow'] },
+  { id: 'gdmirror', name: 'GD Mirror', mark: 'GM', tags: ['1080p', 'Multi-Audio', 'Stream', 'Fast'] },
   { id: 'moviesdrive', name: 'MoviesDrive', mark: 'MD', tags: ['4K', '1080p', 'Multi-Audio', 'Download', 'Slow'] },
-  { id: 'hindmoviez', name: 'HindMoviez', mark: 'HM', tags: ['1080p', 'Multi-Audio', 'Download', 'Slow'] },
   { id: '7movies', name: '7Movies', mark: '7M', tags: ['4K', '1080p', 'Multi-Audio', 'Download', 'Fast'] },
   { id: 'allanime', name: 'AllAnime', mark: 'AA', tags: ['1080p', 'Anime', 'Stream', 'Fast'] },
   { id: 'hianime', name: 'Hianime', mark: 'HI', tags: ['1080p', 'Anime', 'Stream', 'Fast'] },
@@ -171,7 +167,7 @@ const LS_KEY = 'indstream.cfg.v3';
 const LS_LANG_MIGRATE = 'indstream.langDefaults.v4';
 const LS_PROVIDER_MIGRATE = 'indstream.providerDefaults.v7';
 const LS_STYLE_MIGRATE = 'indstream.styleDefault.v1';
-const LEGACY_DEFAULT_PROVIDERS = ['hdhub', 'vidrift', 'bingr', 'moviebox', 'hub4k'];
+const LEGACY_DEFAULT_PROVIDERS = ['hdhub', 'vidrift', 'moviebox', 'hub4k'];
 const PREVIOUS_DEFAULT_PROVIDERS = ['hdhub', 'vidrift', 'netmirror', 'movy', 'vidy', 'atlantic', 'vegamovies', 'allanime', 'hianime', 'animeworld'];
 const LS_WELCOME = 'indstream.welcome.dismissed';
 const LS_PROFILES = 'indstream.profiles.v1';

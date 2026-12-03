@@ -42,9 +42,12 @@ module.exports = {
     const pagePath = type === 'movie'
       ? '/embed/movie/' + ctx.tmdbId
       : '/embed/tv/' + ctx.tmdbId + '/' + season + '/' + episode;
-    const timeoutMs = Math.min(ctx.timeoutMs || 4000, 8000);
+    const deadline = ctx.deadline || Date.now() + (Number(ctx.timeoutMs) || 5000);
+    const budget = Math.min(ctx.timeoutMs || 4000, 8000);
+    const bounded = function () { return Math.max(600, Math.min(budget, deadline - Date.now())); };
     const html = await fetchText(BASE + pagePath, {
-      timeoutMs: timeoutMs,
+      timeoutMs: bounded(),
+      deadline: deadline,
       headers: { Accept: '*/*', Referer: BASE + '/' },
     }).catch(function () { return ''; });
     const meta = metaFromHtml(html);
@@ -63,21 +66,22 @@ module.exports = {
         ? 'movie/' + ctx.tmdbId
         : 'tv/' + ctx.tmdbId + '/' + season + '/' + episode;
       const jsonHeaders = { Accept: 'application/json', Referer: BASE + '/' };
-      const results = await Promise.all(SOURCE_PROVIDERS.map(function (provider) {
+      const jobs = SOURCE_PROVIDERS.map(function (provider) {
         const url = BASE + '/api/source/' + sourcePath +
           '?token=' + encodeURIComponent(token) +
           '&provider=' + provider +
           '&parent=' + encodeURIComponent(parent);
-        return fetchJson(url, { timeoutMs: timeoutMs, headers: jsonHeaders })
+        return fetchJson(url, { timeoutMs: bounded(), deadline: deadline, headers: jsonHeaders })
           .catch(function () { return null; });
-      }));
-      for (let i = 0; i < results.length && !out.length; i += 1) {
-        sourceStreams(results[i]).forEach(function (stream) {
-          if (seen[stream.url]) return;
-          seen[stream.url] = true;
-          out.push(stream);
-        });
-      }
+      });
+      const first = await http.firstSuccess(jobs, function (json) {
+        return sourceStreams(json).some(function (s) { return !s.height || s.height >= 720; });
+      });
+      if (first) sourceStreams(first).forEach(function (stream) {
+        if (seen[stream.url]) return;
+        seen[stream.url] = true;
+        out.push(stream);
+      });
     }
 
     if (!out.length) {
@@ -101,7 +105,7 @@ module.exports = {
         const subFull = subUrl.indexOf('http') === 0
           ? subUrl
           : BASE + (subUrl.charAt(0) === '/' ? subUrl : '/' + subUrl);
-        return net.getJson(subFull, { timeoutMs: 3000 }).then(function (json) {
+        return net.getJson(subFull, { timeoutMs: Math.min(3000, bounded()), deadline: deadline }).then(function (json) {
           const tracks = json && Array.isArray(json.tracks) ? json.tracks : [];
           const subtitles = [];
           tracks.slice(0, 30).forEach(function (track) {
