@@ -100,7 +100,7 @@ const DEFAULT_CFG = {
   qualityOrder: QUALITY_KEYS.slice(),
   qualityOff: [],
   resultLimit: '0',
-  requestTimeout: '10',
+  requestTimeout: '5',
   minSize: '0',
   maxSize: '0',
   includeDash: true,

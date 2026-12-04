@@ -11,7 +11,7 @@ const SIZE_SELECT_OPTIONS = SIZE_OPTIONS.map(function (value) {
 
 const CORE_DEFAULTS = {
   resultLimit: '0',
-  requestTimeout: '10',
+  requestTimeout: '5',
   minSize: '0',
   maxSize: '0',
   probeQuality: false,
@@ -54,7 +54,7 @@ const SETTINGS_LAYOUT = [
     key: 'requestTimeout',
     label: 'Provider timeout',
     description: 'Upper bound for a single provider. Providers that finish sooner still return first.',
-    defaultValue: '10',
+    defaultValue: '5',
     options: [
       { label: '5 seconds', value: '5' },
       { label: '7 seconds', value: '7' },

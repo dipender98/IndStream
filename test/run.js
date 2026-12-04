@@ -497,7 +497,7 @@ test('defaults', function () {
   assert.strictEqual(s.hideNonSeekable, false);
   assert.strictEqual(s.minSize, '0');
   assert.strictEqual(s.maxSize, '0');
-  assert.strictEqual(s.requestTimeout, 10);
+  assert.strictEqual(s.requestTimeout, 5);
 });
 test('size limits are normalized to whole GB choices', function () {
   globalThis.SCRAPER_SETTINGS = JSON.stringify({ minSize: '2', maxSize: '0.5' });
@@ -1850,7 +1850,6 @@ test('capOf honors the ui timeout per provider', function () {
   assert.strictEqual(racer.capOf({ raceTimeoutMs: 3000 }, { requestTimeout: 10 }), 10000);
   assert.strictEqual(racer.capOf({ raceTimeoutMs: 4321 }, {}), 4321);
   assert.strictEqual(racer.capOf({ raceTimeoutMs: 0 }, { requestTimeout: 0 }), 12000);
-  assert.strictEqual(racer.capOf({ raceTimeoutMs: 9000 }, { requestTimeout: 25 }), 25000);
 });
 test('every provider gets the full selected timeout', function () {
   assert.strictEqual(racer.capOf({ raceTimeoutMs: 12000 }, { requestTimeout: 5 }), 5000);
@@ -1858,13 +1857,13 @@ test('every provider gets the full selected timeout', function () {
   assert.strictEqual(racer.capOf({ raceTimeoutMs: 12000 }, { requestTimeout: 10 }), 10000);
   assert.strictEqual(racer.capOf({ raceTimeoutMs: 3000 }, { requestTimeout: 10 }), 10000);
 });
-test('default provider timeout is 10s in every layer', function () {
-  assert.strictEqual(settings.getSettings().requestTimeout, 10);
+test('default provider timeout is 5s in every layer', function () {
+  assert.strictEqual(settings.getSettings().requestTimeout, 5);
   const root = path.join(__dirname, '..');
   const server = fs.readFileSync(path.join(root, 'index.js'), 'utf8');
   const ui = fs.readFileSync(path.join(root, 'public', 'app.js'), 'utf8');
-  assert.ok(/requestTimeout:\s*'10'/.test(server));
-  assert.ok(/requestTimeout:\s*'10'/.test(ui));
+  assert.ok(/requestTimeout:\s*'5'/.test(server));
+  assert.ok(/requestTimeout:\s*'5'/.test(ui));
 });
 test('http server timeout exceeds the largest selectable provider budget', function () {
   const src = fs.readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8');

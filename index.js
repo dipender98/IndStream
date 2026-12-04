@@ -59,7 +59,7 @@ const DEFAULT_CFG = {
   streamStyle: styles.DEFAULT_STYLE,
   minQuality: '720',
   resultLimit: '0',
-  requestTimeout: '10',
+  requestTimeout: '5',
   minSize: '0',
   maxSize: '0',
   includeDash: true,
@@ -321,7 +321,7 @@ async function checkProviderStatus() {
   const runGroup = function (probes, group) {
     if (!group.length) return Promise.resolve();
     const ids = group.map(function (p) { return p.id; });
-    const cfg = Object.assign({}, DEFAULT_CFG, { p: ids, sourceOrder: ids, requestTimeout: '10', debug: false, resultLimit: 0 });
+    const cfg = Object.assign({}, DEFAULT_CFG, { p: ids, sourceOrder: ids, requestTimeout: '5', debug: false, resultLimit: 0 });
     return (async function () {
       for (const probe of probes) {
         try { await resolveStreams(probe.id, probe.type, probe.season, probe.episode, cfg, record); } catch (e) {}
