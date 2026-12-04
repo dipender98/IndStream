@@ -12,6 +12,21 @@ const LANGS = [
   'italian', 'portuguese', 'korean', 'japanese', 'malayalam', 'kannada',
 ];
 
+// Lanes that have returned live sources; queried first to keep the request count low.
+const PRIMARY_LANES = ['miami', 'boise', 'atlanta', 'phoenix', 'portland', 'seattle', 'cancun', 'reno'];
+const PRIMARY_BATCH = 6;
+const MIN_PRIMARY_SOURCES = 4;
+const SEED_TTL_MS = 20000;
+const SOURCE_TTL_MS = 60000;
+const BLOCK_COOLDOWN_MS = 60000;
+
+// Shared across providers so repeat lookups do not re-hit the upstream API.
+const seedCache = new Map();
+const seedInFlight = new Map();
+const sourceCache = new Map();
+const sourceInFlight = new Map();
+let blockedUntil = 0;
+
 function u32(value) {
   return value >>> 0;
 }
@@ -138,6 +153,77 @@ function buildQuery(params, seed) {
   return parts.join('&');
 }
 
+function usableSource(source) {
+  const height = util.parseHeight(source.quality);
+  return height <= 0 || height >= 720;
+}
+
+function orderedLanes(lanes) {
+  const list = Array.isArray(lanes) ? lanes : [];
+  const seen = new Set();
+  const out = [];
+  PRIMARY_LANES.forEach(function (lane) {
+    if (list.indexOf(lane) >= 0 && !seen.has(lane)) {
+      seen.add(lane);
+      out.push(lane);
+    }
+  });
+  list.forEach(function (lane) {
+    if (!seen.has(lane)) {
+      seen.add(lane);
+      out.push(lane);
+    }
+  });
+  return out;
+}
+
+function pruneCache(map, ttlKey, maxSize) {
+  if (map.size <= maxSize) return;
+  const now = Date.now();
+  map.forEach(function (value, key) {
+    const at = typeof value === 'object' && value ? (value.at || value.expiresAt || 0) : 0;
+    if (now - at > 1000) map.delete(key);
+  });
+  while (map.size > maxSize) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey === undefined) break;
+    map.delete(oldestKey);
+  }
+}
+
+async function apiRequest(net, url, headers, timeoutMs, deadline, options) {
+  if (Date.now() < blockedUntil) return null;
+  let res = null;
+  try {
+    res = await net.request(url, Object.assign({ timeoutMs: timeoutMs, deadline: deadline, headers: headers }, options || {}));
+  } catch (error) {
+    res = null;
+  }
+  if (res && (res.status === 403 || res.status === 429)) {
+    blockedUntil = Date.now() + BLOCK_COOLDOWN_MS;
+  }
+  return res;
+}
+
+async function getSeed(net, mediaId, headers, deadline) {
+  const key = String(mediaId);
+  const cached = seedCache.get(key);
+  if (cached && cached.expiresAt > Date.now()) return cached.seed;
+  if (seedInFlight.has(key)) return seedInFlight.get(key);
+  const promise = (async function () {
+    const res = await apiRequest(net, BASE + '/seed?mediaId=' + encodeURIComponent(mediaId), headers, 5000, deadline);
+    let seed = '';
+    if (res && res.ok) {
+      try { seed = (JSON.parse(res.text || '{}').seed || '').trim(); } catch (error) { seed = ''; }
+    }
+    if (seed) seedCache.set(key, { seed: seed, expiresAt: Date.now() + SEED_TTL_MS });
+    return seed;
+  })().then(function (seed) { return seed; }, function () { return ''; })
+    .then(function (seed) { seedInFlight.delete(key); return seed; });
+  seedInFlight.set(key, promise);
+  return promise;
+}
+
 function createProvider(options) {
   const config = options || {};
   const id = config.id;
@@ -159,7 +245,7 @@ function createProvider(options) {
 
     async resolve(ctx) {
       const net = ctx.http || http;
-      if (!ctx.tmdbId) await tmdb.awaitMeta(ctx);
+      await tmdb.awaitMeta(ctx);
       const numericId = Number(ctx.tmdbId) || 0;
       const mediaId = String(ctx.tmdbId || '');
       const type = ctx.type === 'tv' || ctx.type === 'series' ? 'tv' : 'movie';
@@ -172,24 +258,8 @@ function createProvider(options) {
       const deadline = ctx.deadline || (Date.now() + (Number(ctx.timeoutMs) || 15000));
       const headers = Object.assign({ 'User-Agent': http.DEFAULT_UA }, providerHeaders);
 
-      const seedText = await net.getText(BASE + '/seed?mediaId=' + encodeURIComponent(mediaId), {
-        timeoutMs: 5000,
-        deadline: deadline,
-        headers: headers,
-      });
-      let seed = '';
-      try {
-        seed = (JSON.parse(seedText || '{}').seed || '').trim();
-      } catch (error) {
-        seed = '';
-      }
-      if (!seed) {
-        ctx.log(id + ': no seed from upstream');
-        return [];
-      }
-
       const meta = ctx.meta || null;
-      const query = buildQuery([
+      const queryParams = [
         ['title', doubleEncode(meta && meta.title ? meta.title : '')],
         ['mediaType', type],
         ['year', meta && meta.year ? meta.year : ''],
@@ -198,44 +268,58 @@ function createProvider(options) {
         ['episodeId', String(type === 'tv' ? episode : 1)],
         ['tmdbId', mediaId],
         ['imdbId', meta && meta.imdbId ? meta.imdbId : ''],
-      ], seed);
+      ];
+      const cacheKey = mediaId + '|' + type + '|' + season + '|' + episode + '|' +
+        (meta && meta.title ? meta.title : '') + '|' + (meta && meta.year ? meta.year : '');
 
-      const texts = await http.parallelMap(lanes, 6, async function (lane) {
-        if (Date.now() >= deadline) return '';
-        const cipher = await net.getText(BASE + '/' + lane + '/sources?' + query, {
-          timeoutMs: 4500,
-          deadline: deadline,
-          headers: headers,
-        });
-        return cipher ? decrypt(cipher, seed, numericId) : '';
-      });
+      const cachedSource = sourceCache.get(cacheKey);
+      if (cachedSource && Date.now() - cachedSource.at < SOURCE_TTL_MS) {
+        return buildStreams(config, providerHeaders, cachedSource.sources);
+      }
 
-      const out = [];
-      const seen = {};
-      (texts || []).forEach(function (plain) {
-        if (!plain) return;
-        sources(plain).forEach(function (source) {
-          if (seen[source.url]) return;
-          seen[source.url] = true;
-          const isDash = /\.mpd(?:[?#]|$)/i.test(source.url);
-          const isHls = /\.m3u8(?:[?#]|$)/i.test(source.url);
-          const height = util.parseHeight(source.quality);
-          out.push({
-            provider: config.name,
-            url: source.url,
-            type: isDash ? 'dash' : isHls ? 'hls' : 'mp4',
-            quality: util.qualityLabel(height),
-            height: height,
-            language: util.languageNames(source.language).join(', ') ||
-              (LANGS.indexOf(source.quality.trim().toLowerCase()) >= 0
-                ? util.languageLabel(source.quality)
-                : ''),
-            size: '',
-            title: '',
-            headers: Object.assign({ 'User-Agent': http.DEFAULT_UA }, providerHeaders),
-          });
+      let pending = sourceInFlight.get(cacheKey);
+      if (!pending) {
+        pending = (async function () {
+          const seed = await getSeed(net, mediaId, headers, deadline);
+          if (!seed) return [];
+          const query = buildQuery(queryParams, seed);
+
+          const runLanes = function (batch) {
+            return http.parallelMap(batch, batch.length, async function (lane) {
+              if (Date.now() >= deadline || Date.now() < blockedUntil) return [];
+              const cipherRes = await apiRequest(net, BASE + '/' + lane + '/sources?' + query, headers, 4500, deadline);
+              if (!cipherRes || !cipherRes.ok || !cipherRes.text) return [];
+              return sources(decrypt(cipherRes.text, seed, numericId));
+            }).then(function (lists) {
+              const flat = [];
+              (lists || []).forEach(function (list) { (list || []).forEach(function (s) { flat.push(s); }); });
+              return flat;
+            });
+          };
+
+          const ordered = orderedLanes(lanes);
+          const primary = ordered.slice(0, PRIMARY_BATCH);
+          const rest = ordered.slice(PRIMARY_BATCH);
+          let collected = await runLanes(primary);
+          let usable = dedupeSources(collected).filter(usableSource).length;
+          if (usable < MIN_PRIMARY_SOURCES && rest.length && Date.now() < deadline && Date.now() >= blockedUntil) {
+            const extra = await runLanes(rest);
+            collected = collected.concat(extra);
+          }
+          return dedupeSources(collected);
+        })().then(function (list) {
+          sourceCache.set(cacheKey, { at: Date.now(), sources: list });
+          pruneCache(sourceCache, 'at', 200);
+          return list;
+        }, function () { return []; }).then(function (list) {
+          sourceInFlight.delete(cacheKey);
+          return list;
         });
-      });
+        sourceInFlight.set(cacheKey, pending);
+      }
+
+      const all = await pending;
+      const out = buildStreams(config, providerHeaders, all);
       if (out.length) await tmdb.awaitMeta(ctx, 400);
       return out;
     },
@@ -249,6 +333,41 @@ function createProvider(options) {
       referer: referer,
     },
   };
+}
+
+function dedupeSources(list) {
+  const seen = {};
+  const out = [];
+  (list || []).forEach(function (item) {
+    if (!item || !item.url || seen[item.url]) return;
+    seen[item.url] = true;
+    out.push(item);
+  });
+  return out;
+}
+
+function buildStreams(config, providerHeaders, list) {
+  const out = [];
+  (list || []).forEach(function (source) {
+    const isDash = /\.mpd(?:[?#]|$)/i.test(source.url);
+    const isHls = /\.m3u8(?:[?#]|$)/i.test(source.url);
+    const height = util.parseHeight(source.quality);
+    out.push({
+      provider: config.name,
+      url: source.url,
+      type: isDash ? 'dash' : isHls ? 'hls' : 'mp4',
+      quality: util.qualityLabel(height),
+      height: height,
+      language: util.languageNames(source.language).join(', ') ||
+        (LANGS.indexOf(source.quality.trim().toLowerCase()) >= 0
+          ? util.languageLabel(source.quality)
+          : ''),
+      size: '',
+      title: '',
+      headers: Object.assign({ 'User-Agent': http.DEFAULT_UA }, providerHeaders),
+    });
+  });
+  return out;
 }
 
 module.exports = {

@@ -1,12 +1,12 @@
 app = "indstream"
-primary_region = "iad"
+primary_region = "ord"
 
 [env]
   PUBLIC_URL = "https://indstream.fly.dev"
   DATA_DIR = "/data"
 
 [[mounts]]
-  source = "indstream_data"
+  source = "indstream_data_ord"
   destination = "/data"
 
 [build]
