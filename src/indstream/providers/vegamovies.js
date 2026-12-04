@@ -21,8 +21,10 @@ const OG_TITLE_RE = /<meta\s+property="og:title"\s+content="([^"]+)"/i;
 const HTML_TITLE_RE = /<title>([^<]+)<\/title>/i;
 const HEADING_RE = /<(h[1-6])[^>]*>([\s\S]*?)<\/\1>/gi;
 const FASTDL_RE = /https?:\/\/fastdl\.[a-z]{2,10}\/embed(?:\.php)?\?download=[A-Za-z0-9_\-]+/gi;
-const NEXDRIVE_RE = /https?:\/\/nexdrive\.[a-z]{2,10}\/genxfm[^\s"'<>\\]*/gi;
 const VCLOUD_RE = /https?:\/\/vcloud\.[a-z]{2,10}\/[A-Za-z0-9_\-]{6,}/gi;
+// Non-global copy for one-off tests: a global regex keeps lastIndex between calls.
+const GATEWAY_RE = /^https?:\/\/(?:nexdrive\.[a-z]{2,10}\/genxfm|fastdl\.[a-z]{2,10}\/embed(?:\.php)?\?download=|vcloud\.[a-z]{2,10}\/[A-Za-z0-9_\-]{6,})/i;
+const GATEWAY_LIMIT = 4;
 const DIRECT_RE = /https?:\/\/video-downloads\.googleusercontent\.com\/[^"'\s<>]+/;
 const R2_RE = /https?:\/\/[^"'\s<>]*r2\.cloudflarestorage\.com\/[^"'\s<>]*/gi;
 const REURL_RE = /dl\.php\?link=(https?:\/\/[^"'\s<>&]+)/;
@@ -95,37 +97,41 @@ module.exports = {
       if (!groups.length) continue;
       const audio = languageFrom(postTitle).concat(groupAudio(groups.map(function (g) { return g.heading; })));
       const audioOut = util.languageNames(audio).join(', ');
-      for (let g = 0; g < groups.length; g += 1) {
-        const group = groups[g];
+      const jobs = [];
+      groups.forEach(function (group) {
+        const gateways = group.embeds.filter(isGateway);
+        gateways.forEach(function (gateway) {
+          jobs.push({ group: group, gateway: gateway });
+        });
+      });
+      const results = await http.parallelMap(jobs, GATEWAY_LIMIT, function (job) {
+        return resolveGateway(net, job.gateway, postUrl, deadline);
+      });
+      for (let j = 0; j < jobs.length; j += 1) {
+        const group = jobs[j].group;
+        const directs = results[j] || [];
         const h = heightOf(group.heading);
         const size = util.normalizeSizeToken(group.heading);
         const langLabel = groupAudioLabel(group.heading, audioOut);
-        const gateways = group.embeds.filter(function (e) {
-          return NEXDRIVE_RE.test(e) || VCLOUD_RE.test(e) || FASTDL_RE.test(e);
-        });
-        for (let e = 0; e < gateways.length; e += 1) {
-          const gateway = gateways[e];
-          const directs = await resolveGateway(net, gateway, postUrl, deadline);
-          for (let d = 0; d < directs.length; d += 1) {
-            const direct = directs[d];
-            const key = direct.split('?')[0].split('/').slice(-1)[0];
-            if (seen[key]) continue;
-            seen[key] = true;
-            const qText = group.heading.match(/(2160p|1440p|1080p|720p|480p|4k|2k)/i);
-            const q = qText ? (qText[1].toLowerCase() === '4k' ? '4K' : qText[1].toLowerCase()) : '';
-            out.push({
-              provider: module.exports.name,
-              url: direct,
-              type: 'mp4',
-              quality: util.qualityLabel(h),
-              height: h,
-              language: langLabel,
-              size: size,
-              title: (module.exports.name + ' ' + (q || util.qualityLabel(h))).trim(),
-              releaseText: String(postTitle).slice(0, 160),
-              headers: { Referer: base + '/', 'User-Agent': http.DEFAULT_UA },
-            });
-          }
+        for (let d = 0; d < directs.length; d += 1) {
+          const direct = directs[d];
+          const key = direct.split('?')[0].split('/').slice(-1)[0];
+          if (seen[key]) continue;
+          seen[key] = true;
+          const qText = group.heading.match(/(2160p|1440p|1080p|720p|480p|4k|2k)/i);
+          const q = qText ? (qText[1].toLowerCase() === '4k' ? '4K' : qText[1].toLowerCase()) : '';
+          out.push({
+            provider: module.exports.name,
+            url: direct,
+            type: 'mp4',
+            quality: util.qualityLabel(h),
+            height: h,
+            language: langLabel,
+            size: size,
+            title: (module.exports.name + ' ' + (q || util.qualityLabel(h))).trim(),
+            releaseText: String(postTitle).slice(0, 160),
+            headers: { Referer: base + '/', 'User-Agent': http.DEFAULT_UA },
+          });
         }
       }
       if (out.length) break;
@@ -191,6 +197,10 @@ function rankSearch(hits, title, year, type) {
     .map(function (r) { return r.hit; });
 }
 
+function isGateway(url) {
+  return GATEWAY_RE.test(String(url || ''));
+}
+
 function heightOf(text) {
   return util.parseHeight(String(text || ''));
 }
@@ -234,19 +244,22 @@ async function resolveGateway(net, gatewayUrl, referer, deadline) {
     });
   } catch (e) { return []; }
   if (!body) return [];
+  const jobs = [];
+  (body.match(FASTDL_RE) || []).forEach(function (url) {
+    jobs.push(function () {
+      return resolveFastdl(net, url, gatewayUrl).then(function (direct) { return direct ? [direct] : []; });
+    });
+  });
+  (body.match(VCLOUD_RE) || []).forEach(function (url) {
+    jobs.push(function () { return resolveVcloud(net, url, gatewayUrl); });
+  });
+  const lists = await http.parallelMap(jobs, 4, function (job) {
+    return Date.now() > deadline ? [] : job();
+  });
   const out = [];
-  const fastdls = body.match(FASTDL_RE) || [];
-  for (let i = 0; i < fastdls.length; i += 1) {
-    if (Date.now() > deadline) break;
-    const direct = await resolveFastdl(net, fastdls[i], gatewayUrl);
-    if (direct) out.push(direct);
-  }
-  const vclouds = body.match(VCLOUD_RE) || [];
-  for (let i = 0; i < vclouds.length; i += 1) {
-    if (Date.now() > deadline) break;
-    const directs = await resolveVcloud(net, vclouds[i], gatewayUrl);
-    for (let j = 0; j < directs.length; j += 1) out.push(directs[j]);
-  }
+  lists.forEach(function (list) {
+    (list || []).forEach(function (direct) { if (out.indexOf(direct) < 0) out.push(direct); });
+  });
   return out;
 }
 
@@ -321,5 +334,6 @@ module.exports._test = {
   parseSearchHits: parseSearchHits,
   rankSearch: rankSearch,
   extractDownloadGroups: extractDownloadGroups,
+  isGateway: isGateway,
   heightOf: heightOf,
 };

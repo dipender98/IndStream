@@ -164,6 +164,7 @@ async function probe(net, candidate, playback, deadline, fileName) {
     timeoutMs: 4000,
     deadline: deadline,
     maxBytes: 4096,
+    truncate: true,
     headers: Object.assign({}, playback, { Range: 'bytes=0-1023' }),
   });
   const type = String((res.headers && typeof res.headers.get === 'function' && res.headers.get('content-type')) || '');

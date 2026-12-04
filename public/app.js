@@ -4,7 +4,6 @@ const PROVIDERS = [
   { id: 'moviebox', name: 'MovieBox', mark: 'MB', tags: ['4K', '1080p', 'Multi-Audio', 'Stream', 'Download'] },
   { id: 'hub4k', name: '4KHDHub', mark: '4K', tags: ['4K', '1080p', 'Multi-Audio', 'Stream', 'Download'] },
   { id: 'netmirror', name: 'NetMirror', mark: 'NM', tags: ['Multi-Audio', 'Stream', 'Download', 'Fast'] },
-  { id: 'atlantic', name: 'Atlantic', mark: 'AT', tags: ['1080p', 'Multi-Audio', 'Stream', 'Very Fast'] },
   { id: 'vegamovies', name: 'Vegamovies', mark: 'VG', tags: ['4K', 'Multi-Audio', 'Download', 'Slow'] },
   { id: 'vidbolt', name: 'VidBolt', mark: 'VB', tags: ['4K', '1080p', 'Multi-Audio', 'Stream', 'Fast'] },
   { id: 'movy', name: 'Movy', mark: 'MV', tags: ['4K', '1080p', 'Multi-Audio', 'Stream', 'Fast'] },
@@ -12,7 +11,6 @@ const PROVIDERS = [
   { id: 'vidlink', name: 'VidLink', mark: 'VK', tags: ['1080p', 'Stream', 'Very Fast'] },
   { id: 'gdmirror', name: 'GD Mirror', mark: 'GM', tags: ['1080p', 'Multi-Audio', 'Stream', 'Fast'] },
   { id: 'moviesdrive', name: 'MoviesDrive', mark: 'MD', tags: ['4K', '1080p', 'Multi-Audio', 'Download', 'Slow'] },
-  { id: '7movies', name: '7Movies', mark: '7M', tags: ['4K', '1080p', 'Multi-Audio', 'Download', 'Fast'] },
   { id: 'allanime', name: 'AllAnime', mark: 'AA', tags: ['1080p', 'Anime', 'Stream', 'Fast'] },
   { id: 'hianime', name: 'Hianime', mark: 'HI', tags: ['1080p', 'Anime', 'Stream', 'Fast'] },
   { id: 'animeworld', name: 'AnimeWorld', mark: 'AW', tags: ['1080p', 'Anime', 'Multi-Audio', 'Stream'] },
@@ -49,7 +47,7 @@ const LANGS = ['Multi', 'Original'].concat(
 );
 
 const QUALITY_KEYS = ['2160', '1440', '1080', '720', 'auto', 'unknown'];
-const RECOMMENDED_IDS = ['hdhub', 'vidrift', 'netmirror', 'movy', 'vidy', 'atlantic', 'vegamovies', 'allanime', 'hianime', 'animeworld'];
+const RECOMMENDED_IDS = ['hdhub', 'vidrift', 'netmirror', 'movy', 'vidy', 'vegamovies', 'allanime', 'hianime', 'animeworld'];
 const QUALITIES = [
   { id: '2160', name: '4K/2160p', mark: '4K', meta: '2160p and above' },
   { id: '1440', name: '2K/1440p', mark: '2K', meta: '1440p' },
@@ -168,7 +166,7 @@ const LS_LANG_MIGRATE = 'indstream.langDefaults.v4';
 const LS_PROVIDER_MIGRATE = 'indstream.providerDefaults.v7';
 const LS_STYLE_MIGRATE = 'indstream.styleDefault.v1';
 const LEGACY_DEFAULT_PROVIDERS = ['hdhub', 'vidrift', 'moviebox', 'hub4k'];
-const PREVIOUS_DEFAULT_PROVIDERS = ['hdhub', 'vidrift', 'netmirror', 'movy', 'vidy', 'atlantic', 'vegamovies', 'allanime', 'hianime', 'animeworld'];
+const PREVIOUS_DEFAULT_PROVIDERS = ['hdhub', 'vidrift', 'netmirror', 'movy', 'vidy', 'vegamovies', 'allanime', 'hianime', 'animeworld'];
 const LS_WELCOME = 'indstream.welcome.dismissed';
 const LS_PROFILES = 'indstream.profiles.v1';
 const LS_ACTIVE = 'indstream.activeProfile.v1';
@@ -224,7 +222,7 @@ function sanitizeCfg(raw) {
   merged.qualityOff = quality.qualityOff;
   delete merged.minQuality;
   merged.resultLimit = ['0', '20', '40', '80'].indexOf(String(merged.resultLimit)) >= 0 ? String(merged.resultLimit) : DEFAULT_CFG.resultLimit;
-  merged.requestTimeout = ['5', '10', '15', '25'].indexOf(String(merged.requestTimeout)) >= 0 ? String(merged.requestTimeout) : DEFAULT_CFG.requestTimeout;
+  merged.requestTimeout = ['5', '7', '10'].indexOf(String(merged.requestTimeout)) >= 0 ? String(merged.requestTimeout) : DEFAULT_CFG.requestTimeout;
   const sizeOptions = ['0', '1', '2', '5', '10', '20', '50', '100', '200'];
   merged.minSize = sizeOptions.indexOf(String(merged.minSize)) >= 0 ? String(merged.minSize) : DEFAULT_CFG.minSize;
   merged.maxSize = sizeOptions.indexOf(String(merged.maxSize)) >= 0 ? String(merged.maxSize) : DEFAULT_CFG.maxSize;

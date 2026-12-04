@@ -134,23 +134,32 @@ function blockedUrl(value) {
   }
 }
 
-async function readCapped(response, maxBytes) {
+async function readCapped(response, maxBytes, truncate) {
   const body = response.body;
   if (!body || !body.getReader) return response.text();
   const reader = body.getReader();
   const chunks = [];
   let total = 0;
+  let kept = 0;
   for (;;) {
     const result = await reader.read();
     if (result.done) break;
-    total += result.value.length;
+    const chunk = result.value;
+    total += chunk.length;
     if (total > maxBytes) {
+      if (truncate) {
+        const part = chunk.subarray(0, Math.max(0, chunk.length - (total - maxBytes)));
+        if (part.length) { chunks.push(part); kept += part.length; }
+        try { await reader.cancel(); } catch (e) {}
+        break;
+      }
       try { await reader.cancel(); } catch (e) {}
       throw new Error('response too large');
     }
-    chunks.push(result.value);
+    chunks.push(chunk);
+    kept += chunk.length;
   }
-  const merged = new Uint8Array(total);
+  const merged = new Uint8Array(kept);
   let offset = 0;
   for (const chunk of chunks) {
     merged.set(chunk, offset);
@@ -188,8 +197,8 @@ async function request(url, options) {
     if (!response) return failure(url, 'timeout');
     const maxBytes = Number(opts.maxBytes) || 10 * 1024 * 1024;
     const length = Number(response.headers.get('content-length') || 0);
-    if (length > maxBytes) return failure(url, 'response too large');
-    const text = await readCapped(response, maxBytes);
+    if (length > maxBytes && !opts.truncate) return failure(url, 'response too large');
+    const text = await readCapped(response, maxBytes, !!opts.truncate);
     return {
       ok: response.ok,
       status: response.status,

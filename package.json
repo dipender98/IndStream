@@ -1,6 +1,6 @@
 {
   "name": "indstream",
-  "version": "1.2.9",
+  "version": "1.2.95",
   "private": true,
   "description": "IndStream Stremio/Nuvio addon (hosted).",
   "scripts": {

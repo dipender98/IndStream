@@ -21,7 +21,6 @@ const vidrift = require('../src/indstream/providers/vidrift');
 const moviebox = require('../src/indstream/providers/moviebox');
 const hub4k = require('../src/indstream/providers/hub4k');
 const netmirror = require('../src/indstream/providers/netmirror');
-const atlantic = require('../src/indstream/providers/atlantic');
 const vegamovies = require('../src/indstream/providers/vegamovies');
 const vidbolt = require('../src/indstream/providers/vidbolt');
 const wecollege = require('../src/indstream/providers/wecollege');
@@ -604,6 +603,21 @@ test('firstSuccess uses the first valid result and tolerates failures', async fu
   assert.strictEqual(await http.firstSuccess([Promise.resolve('bad'), Promise.reject(new Error('down'))], function (v) { return v === 'ok'; }), null);
   assert.strictEqual(await http.firstSuccess([], function () { return true; }), null);
 });
+test('truncate reads only the requested leading bytes', async function () {
+  const original = globalThis.fetch;
+  globalThis.fetch = function () {
+    return Promise.resolve(new Response('0123456789', { status: 200, headers: { 'content-type': 'text/plain' } }));
+  };
+  try {
+    const res = await http.request('https://example.com/big', { maxBytes: 4, truncate: true });
+    assert.strictEqual(res.ok, true);
+    assert.strictEqual(res.text, '0123');
+    const capped = await http.request('https://example.com/big', { maxBytes: 4 });
+    assert.strictEqual(capped.ok, false);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
 
 section('hdhub');
 test('streamPath builds movie and tv paths from ids without metadata', async function () {
@@ -938,52 +952,6 @@ test('sizeLabel formats bytes', function () {
   assert.strictEqual(netmirror._test.sizeLabel(0), '');
 });
 
-section('atlantic');
-test('bestHlsSource returns direct hls source with height hint', function () {
-  const json = { sources: { Vidbox: { type: 'hls', url: 'https://cdn.example.com/master.m3u8', label: 'AUTO' } } };
-  const out = atlantic._test.bestHlsSource(json);
-  assert.strictEqual(out.url, 'https://cdn.example.com/master.m3u8');
-});
-test('bestHlsSource decrypts moscow ms_ payload', function () {
-  const json = { sources: { Moscow: { type: 'hls', url: 'ms_7c30053082f4cb3c0a66080923cb4892a431e626185591ccf10398271cb9ff4562a620fe3bc148bffec508d18f8dc8a837541d134fc9f1cae298142a37efb4b79cea148af341d4c0f216f5b6cd8757b342e5fe247ac3faa2277b672a7e10075e2b92b63cffc1eed1e16a7a13f5b22d0731dbd7c97d63ef4fa3685f28f9fc7c4ec183cb0705' } } };
-  const out = atlantic._test.bestHlsSource(json);
-  assert.strictEqual(out.url, 'https://stream.hls.lol/nesterov/master.m3u8?i=0&k=321c4a86b689e1d51d52&s=7fa637452cd4e36e18b88266eb3855ff');
-});
-test('decryptMsUrl rejects garbage', function () {
-  assert.strictEqual(atlantic._test.decryptMsUrl('ms_zzzz'), null);
-  assert.strictEqual(atlantic._test.decryptMsUrl(''), null);
-  assert.strictEqual(atlantic._test.decryptMsUrl(null), null);
-});
-test('localesOf extracts audio locales from a release label', function () {
-  assert.strictEqual(atlantic._test.localesOf('BR 1080p (ru, uk, en-US)'), 'Russian, English');
-  assert.strictEqual(atlantic._test.localesOf('AUTO'), '');
-});
-test('mboxTracks maps dash tracks with language labels', function () {
-  const json = { tracks: [
-    { id: '0', url: 'https://stream.hls.lol/mbox/mpd?q=a', kind: 'dash', quality: '1080p', lang: 'Original', mode: 'original' },
-    { id: '5', url: 'https://stream.hls.lol/mbox/mpd?q=b', kind: 'dash', quality: '1080p', lang: 'Telugu', mode: 'dub' },
-    { id: '6', url: 'https://stream.hls.lol/mbox/mpd?q=c', kind: 'dash', quality: '480p', lang: 'Hindi', mode: 'dub' },
-    { id: '7', url: 'https://stream.hls.lol/mbox/mpd?q=d', kind: 'dash', quality: '1080p', lang: 'Arabic sub', mode: 'sub' },
-  ] };
-  const out = atlantic._test.mboxTracks(json);
-  assert.strictEqual(out.length, 3);
-  assert.strictEqual(out[0].type, 'dash');
-  assert.strictEqual(out[0].language, 'Original');
-  assert.strictEqual(out[0].height, 1080);
-  assert.strictEqual(out[1].language, 'Telugu');
-  assert.strictEqual(out[2].height, 480);
-});
-test('subtitlesOf maps mbox and q62 subtitle shapes', function () {
-  const mbox = atlantic._test.subtitlesOf({ subtitles: [{ url: 'https://cdn.example.com/en.srt', lang: 'en', label: 'English' }] }, 'mbox');
-  assert.strictEqual(mbox.length, 1);
-  assert.strictEqual(mbox[0].id, 'atlantic-mbox-0');
-  assert.strictEqual(mbox[0].label, 'English');
-  const q62 = atlantic._test.subtitlesOf({ releases: [{ subtitles: [{ url: 'https://cdn.example.com/hi.srt', language: 'hi', label: 'Hindi' }] }] }, 'q62');
-  assert.strictEqual(q62.length, 1);
-  assert.strictEqual(q62[0].lang, 'hi');
-  assert.strictEqual(atlantic._test.subtitlesOf({ subtitles: [{ url: 'not-http' }] }, 'mbox').length, 0);
-});
-
 section('vegamovies');
 test('parseSearchHits parses typesense hits', function () {
   const json = { found: 2, hits: [
@@ -1011,6 +979,13 @@ test('extractDownloadGroups pairs heading with dwd-button', function () {
   assert.ok(groups[0].heading.indexOf('1080p') >= 0);
   assert.strictEqual(groups[0].embeds.length, 1);
   assert.strictEqual(groups[1].heading.indexOf('2160p') >= 0, true);
+});
+test('isGateway keeps every link after another gateway', function () {
+  assert.strictEqual(vegamovies._test.isGateway('https://nexdrive.beer/genxfm111/'), true);
+  assert.strictEqual(vegamovies._test.isGateway('https://nexdrive.beer/genxfm222/'), true);
+  assert.strictEqual(vegamovies._test.isGateway('https://vcloud.my/abc123'), true);
+  assert.strictEqual(vegamovies._test.isGateway('https://fastdl.beer/embed?download=abc'), true);
+  assert.strictEqual(vegamovies._test.isGateway('https://example.com/file'), false);
 });
 
 section('vidbolt');
@@ -1498,7 +1473,7 @@ test('registry contract', function () {
   const ids = {};
   assert.deepStrictEqual(
     providers.PROVIDERS.map(function (provider) { return provider.id; }),
-    ['hdhub', 'vidrift', 'moviebox', 'hub4k', 'netmirror', 'atlantic', 'vegamovies', 'vidbolt', 'movy', 'vidy', 'vidlink', 'gdmirror', 'moviesdrive', '7movies', 'allanime', 'hianime', 'animeworld']
+    ['hdhub', 'vidrift', 'moviebox', 'hub4k', 'netmirror', 'vegamovies', 'vidbolt', 'movy', 'vidy', 'vidlink', 'gdmirror', 'moviesdrive', 'allanime', 'hianime', 'animeworld']
   );
   providers.PROVIDERS.forEach(function (provider) {
     assert.ok(provider.id, 'missing id');
@@ -1877,12 +1852,11 @@ test('capOf honors the ui timeout per provider', function () {
   assert.strictEqual(racer.capOf({ raceTimeoutMs: 0 }, { requestTimeout: 0 }), 12000);
   assert.strictEqual(racer.capOf({ raceTimeoutMs: 9000 }, { requestTimeout: 25 }), 25000);
 });
-test('effectiveCapOf caps a user-set budget at 5s', function () {
-  assert.strictEqual(racer.effectiveCapOf({ raceTimeoutMs: 12000 }, { requestTimeout: 10 }), 5000);
-  assert.strictEqual(racer.effectiveCapOf({ raceTimeoutMs: 3000 }, { requestTimeout: 10 }), 5000);
-  assert.strictEqual(racer.effectiveCapOf({ raceTimeoutMs: 12000 }, { requestTimeout: 25 }), 5000);
-  assert.strictEqual(racer.effectiveCapOf({ raceTimeoutMs: 6000 }, {}), 6000);
-  assert.strictEqual(racer.effectiveCapOf({ raceTimeoutMs: 3000 }, { requestTimeout: 5 }), 5000);
+test('every provider gets the full selected timeout', function () {
+  assert.strictEqual(racer.capOf({ raceTimeoutMs: 12000 }, { requestTimeout: 5 }), 5000);
+  assert.strictEqual(racer.capOf({ raceTimeoutMs: 12000 }, { requestTimeout: 7 }), 7000);
+  assert.strictEqual(racer.capOf({ raceTimeoutMs: 12000 }, { requestTimeout: 10 }), 10000);
+  assert.strictEqual(racer.capOf({ raceTimeoutMs: 3000 }, { requestTimeout: 10 }), 10000);
 });
 test('default provider timeout is 10s in every layer', function () {
   assert.strictEqual(settings.getSettings().requestTimeout, 10);
@@ -1896,7 +1870,19 @@ test('http server timeout exceeds the largest selectable provider budget', funct
   const src = fs.readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8');
   const match = src.match(/server\.requestTimeout\s*=\s*(\d+)/);
   assert.ok(match, 'server.requestTimeout must be set explicitly');
-  assert.ok(Number(match[1]) > 25000 + 9000, 'server timeout must outlast the 25s budget plus racer hard-stop margin');
+  assert.ok(Number(match[1]) > 10000 + 9000, 'server timeout must outlast the 10s budget plus racer hard-stop margin');
+});
+test('provider timeout options are only 5s, 7s and 10s', function () {
+  const root = path.join(__dirname, '..');
+  const layout = settings.SETTINGS_LAYOUT.filter(function (item) { return item.key === 'requestTimeout'; })[0];
+  assert.deepStrictEqual(layout.options.map(function (opt) { return opt.value; }), ['5', '7', '10']);
+  const html = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
+  const buttons = html.match(/<button data-value="(\d+)" type="button"[^>]*>\d+s<\/button>/g) || [];
+  assert.deepStrictEqual(buttons.map(function (tag) { return tag.match(/data-value="(\d+)"/)[1]; }), ['5', '7', '10']);
+  const ui = fs.readFileSync(path.join(root, 'public', 'app.js'), 'utf8');
+  assert.ok(/\['5', '7', '10'\]/.test(ui));
+  const server = fs.readFileSync(path.join(root, 'index.js'), 'utf8');
+  assert.ok(/\['5', '7', '10'\]/.test(server));
 });
 
 section('cache');

@@ -5,19 +5,11 @@ const http = require('./http');
 // Providers run until they settle or reach their own per-provider upper bound.
 const OVERALL_MAX_MS = 90000;
 
-// The UI timeout is the per-provider budget; providers fall back to their own cap.
+// The selected UI timeout is the budget for every provider; without one, use the provider's own cap.
 function capOf(provider, settings) {
   const uiMs = Number(settings && settings.requestTimeout);
   if (Number.isFinite(uiMs) && uiMs > 0) return Math.floor(uiMs * 1000);
   return Number(provider.raceTimeoutMs) || 12000;
-}
-
-// Per-provider effective budget; a user-set timeout is capped at 5s.
-function effectiveCapOf(provider, settings) {
-  const cap = capOf(provider, settings);
-  const uiMs = Number(settings && settings.requestTimeout);
-  if (Number.isFinite(uiMs) && uiMs > 0) return Math.min(cap, 5000);
-  return cap;
 }
 
 // Runs providers concurrently and resolves with partial results.
@@ -36,7 +28,7 @@ function race(providers, context, normalize) {
     }
 
     const caps = providers.map(function (provider) {
-      return effectiveCapOf(provider, context.settings);
+      return capOf(provider, context.settings);
     });
     const overallMs = Math.min(OVERALL_MAX_MS, Math.max.apply(null, caps) + 9000);
     const overallTimer = setTimeout(finish, overallMs);
@@ -128,6 +120,5 @@ function race(providers, context, normalize) {
 module.exports = {
   OVERALL_MAX_MS: OVERALL_MAX_MS,
   capOf: capOf,
-  effectiveCapOf: effectiveCapOf,
   race: race,
 };

@@ -6,7 +6,15 @@ const tmdb = require('../tmdb');
 
 const ORIGIN = 'https://vidbolt.xyz';
 const REFERER = ORIGIN + '/';
-const SERVERS = ['orion', 'callisto', 'vega', 'quantum', 'quasar'];
+const SERVERS = ['orion', 'callisto', 'luna', 'quantum', 'vega', 'dracula'];
+// The edge rejects otherwise valid API calls unless the browser fetch metadata is present.
+const BROWSER_HEADERS = {
+  Referer: REFERER,
+  Origin: ORIGIN,
+  'Sec-Fetch-Dest': 'empty',
+  'Sec-Fetch-Mode': 'cors',
+  'Sec-Fetch-Site': 'same-origin',
+};
 
 module.exports = {
   id: 'vidbolt',
@@ -30,7 +38,7 @@ module.exports = {
     }
     const type = ctx.type;
     const deadline = ctx.deadline || (Date.now() + (Number(ctx.timeoutMs) || 15000));
-    const headers = { Referer: REFERER, Origin: ORIGIN };
+    const headers = BROWSER_HEADERS;
 
     const bounded = function (cap) { return Math.max(600, Math.min(cap, deadline - Date.now())); };
     async function fetchSources(only) {

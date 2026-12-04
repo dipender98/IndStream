@@ -19,7 +19,6 @@ const vidrift = require('./src/indstream/providers/vidrift');
 const moviebox = require('./src/indstream/providers/moviebox');
 const hub4k = require('./src/indstream/providers/hub4k');
 const netmirror = require('./src/indstream/providers/netmirror');
-const atlantic = require('./src/indstream/providers/atlantic');
 const vegamovies = require('./src/indstream/providers/vegamovies');
 const vidbolt = require('./src/indstream/providers/vidbolt');
 const movy = require('./src/indstream/providers/movy');
@@ -27,7 +26,6 @@ const vidy = require('./src/indstream/providers/vidy');
 const vidlink = require('./src/indstream/providers/vidlink');
 const gdmirror = require('./src/indstream/providers/gdmirror');
 const moviesdrive = require('./src/indstream/providers/moviesdrive');
-const sevenmovies = require('./src/indstream/providers/sevenmovies');
 const allanime = require('./src/indstream/providers/allanime');
 const hianime = require('./src/indstream/providers/hianime');
 const animeworld = require('./src/indstream/providers/animeworld');
@@ -38,7 +36,7 @@ const userStoreModule = require('./src/indstream/userStore');
 // identical request, so keep only a short in-flight dedupe here rather than a long TTL.
 const streamCache = streamCacheModule.createTtlCache({ ttlMs: 2000, maxEntries: 400 });
 
-const ALL_PROVIDERS = [hdhub, vidrift, moviebox, hub4k, netmirror, atlantic, vegamovies, vidbolt, movy, vidy, vidlink, gdmirror, moviesdrive, sevenmovies, allanime, hianime, animeworld];
+const ALL_PROVIDERS = [hdhub, vidrift, moviebox, hub4k, netmirror, vegamovies, vidbolt, movy, vidy, vidlink, gdmirror, moviesdrive, allanime, hianime, animeworld];
 
 const PORT = Number(process.env.PORT) || 8080;
 const HOST = process.env.HOST || '0.0.0.0';
@@ -517,7 +515,7 @@ function sanitizeConfigFromApi(raw) {
     }
     if (key === 'requestTimeout') {
       const t = String(v);
-      if (['5', '10', '15', '25'].indexOf(t) >= 0) out.requestTimeout = t;
+      if (['5', '7', '10'].indexOf(t) >= 0) out.requestTimeout = t;
       return;
     }
     if (key === 'minSize' || key === 'maxSize') {
@@ -950,7 +948,7 @@ const server = http.createServer(function (req, res) {
   });
 });
 server.headersTimeout = 30000;
-// Must exceed the largest selectable provider budget (25s) plus the racer's hard-stop margin.
+// Must exceed the largest selectable provider budget (10s) plus the racer's hard-stop margin.
 server.requestTimeout = 40000;
 server.keepAliveTimeout = 5000;
 
