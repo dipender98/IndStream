@@ -134,6 +134,22 @@ module.exports = {
       }
       subjects = combinedSubjects(items, mobileItems, titles, type);
     }
+    if (!subjects.length && Date.now() < deadline - 2500) {
+      const simple = String(title || '').replace(/^(?:the|a|an)\s+/i, '').trim();
+      if (simple && simple.toLowerCase() !== String(title || '').toLowerCase()) {
+        const altSearched = await Promise.allSettled([
+          baseHeaders ? searchItems(baseHeaders, simple, subjectType, ctx) : Promise.resolve(null),
+          type === 'movie' ? searchMobile(ctx, simple) : Promise.resolve([]),
+        ]);
+        if (altSearched[0].status === 'fulfilled' && Array.isArray(altSearched[0].value) && altSearched[0].value.length) {
+          items = (items || []).concat(altSearched[0].value);
+        }
+        if (altSearched[1].status === 'fulfilled' && Array.isArray(altSearched[1].value) && altSearched[1].value.length) {
+          mobileItems = mobileItems.concat(altSearched[1].value);
+        }
+        subjects = combinedSubjects(items, mobileItems, titles.concat([simple]), type);
+      }
+    }
     if (!subjects.length) {
       const found = (items || []).concat(mobileItems).slice(0, 5)
         .map(function (it) { return it && it.title ? String(it.title) : '?'; }).join(' | ');
@@ -295,7 +311,6 @@ async function mobileRequest(ctx, path, options) {
   const body = opts.body ? JSON.stringify(opts.body) : '';
   const net = ctx.http || http;
   const useH2 = method === 'POST' && typeof net.requestH2 === 'function';
-  const send = useH2 ? net.requestH2.bind(net) : net.request.bind(net);
   let token = '';
   if (!opts.bootstrap) {
     token = await fetchMobileBearer(ctx);
@@ -309,12 +324,17 @@ async function mobileRequest(ctx, path, options) {
   for (let i = 0; i < hosts.length; i += 1) {
     if (ctx.deadline && Date.now() >= ctx.deadline) return null;
     const url = hosts[i] + path;
-    const res = await send(url, {
+    const requestOpts = {
       method: method,
       body: body || undefined,
       timeoutMs: Math.min(Number(ctx.timeoutMs) || 8000, 8000),
       headers: mobileHeaders(url, method, Date.now(), token),
-    });
+    };
+    let res = useH2 ? await net.requestH2(url, requestOpts) : await net.request(url, requestOpts);
+    // Some hosts reject POST over one transport; fall back before giving up.
+    if (useH2 && (!res || !res.status || (!res.ok && !res.text))) {
+      res = await net.request(url, requestOpts);
+    }
     if (!res || !res.status) continue;
     const tokenBefore = mobileTokenAt;
     rememberMobileToken(res.headers);
@@ -329,7 +349,7 @@ async function mobileRequest(ctx, path, options) {
       continue;
     }
     if (!res.ok || !res.text) {
-      if (res.status >= 500 || res.status === 429 || res.status === 403 || res.status === 441) continue;
+      if (res.status >= 500 || res.status === 406 || res.status === 429 || res.status === 403 || res.status === 441) continue;
       return null;
     }
     let json = null;
@@ -441,6 +461,10 @@ function normTitle(value) {
   return String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 }
 
+function normTitleLoose(value) {
+  return normTitle(String(value || '').replace(/^(?:the|a|an)\s+/i, ''));
+}
+
 function declaredAudio(item, rawTitle) {
   const names = [];
   const push = function (value) {
@@ -497,6 +521,9 @@ function matchSubjects(items, titles, type) {
   const wanted = (Array.isArray(titles) ? titles : [titles])
     .map(normTitle)
     .filter(Boolean);
+  const wantedLoose = (Array.isArray(titles) ? titles : [titles])
+    .map(normTitleLoose)
+    .filter(Boolean);
   if (!wanted.length) return [];
   const wantedType = type === 'tv' || type === 'series' ? 2 : type === 'movie' ? 1 : 0;
   const out = [];
@@ -507,7 +534,9 @@ function matchSubjects(items, titles, type) {
     const id = String(item.subjectId || '');
     if (!id) return;
     const rawTitle = String(item.title || '');
-    if (wanted.indexOf(normTitle(cleanTitle(rawTitle))) < 0) return;
+    const norm = normTitle(cleanTitle(rawTitle));
+    const loose = normTitleLoose(cleanTitle(rawTitle));
+    if (wanted.indexOf(norm) < 0 && wantedLoose.indexOf(loose) < 0) return;
     const season = seasonRangeOf(rawTitle);
     out.push({
       id: id,

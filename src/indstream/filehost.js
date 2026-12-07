@@ -217,6 +217,7 @@ async function vcloudR2Links(vcloudUrl, referer, type, season, episode, ctx) {
 module.exports = {
   rotatorTarget: rotatorTarget,
   jsRedirectTarget: jsRedirectTarget,
+  isArchiveUrl: isArchiveUrl,
   hubDriveFiles: hubDriveFiles,
   vcloudR2Links: vcloudR2Links,
   _test: {

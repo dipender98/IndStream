@@ -29,6 +29,8 @@ const moviesdrive = require('./src/indstream/providers/moviesdrive');
 const allanime = require('./src/indstream/providers/allanime');
 const hianime = require('./src/indstream/providers/hianime');
 const animeworld = require('./src/indstream/providers/animeworld');
+const vidrock = require('./src/indstream/providers/vidrock');
+const toonix = require('./src/indstream/providers/toonix');
 const streamCacheModule = require('./src/indstream/cache');
 const userStoreModule = require('./src/indstream/userStore');
 
@@ -36,7 +38,10 @@ const userStoreModule = require('./src/indstream/userStore');
 // identical request, so keep only a short in-flight dedupe here rather than a long TTL.
 const streamCache = streamCacheModule.createTtlCache({ ttlMs: 2000, maxEntries: 400 });
 
-const ALL_PROVIDERS = [hdhub, vidrift, moviebox, hub4k, netmirror, vegamovies, vidbolt, movy, vidy, vidlink, gdmirror, moviesdrive, allanime, hianime, animeworld];
+const ALL_PROVIDERS = [hdhub, vidrift, moviebox, hub4k, netmirror, vegamovies, vidbolt, movy, vidy, vidlink, gdmirror, moviesdrive, allanime, hianime, animeworld, vidrock, toonix];
+
+// The default install selection; only sources with live-probe evidence belong here.
+const RECOMMENDED_IDS = ['hdhub', 'vidrift', 'movy', 'vidy', 'vegamovies', 'vidrock', 'hianime', 'animeworld', 'toonix'];
 
 const PORT = Number(process.env.PORT) || 8080;
 const HOST = process.env.HOST || '0.0.0.0';
@@ -53,7 +58,7 @@ const PUBLIC_URL = (process.env.PUBLIC_URL || '').replace(/\/+$/, '');
 const LOGIN_ENABLED = !!(GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET && SESSION_SECRET);
 
 const DEFAULT_CFG = {
-  p: ALL_PROVIDERS.map(function (provider) { return provider.id; }),
+  p: RECOMMENDED_IDS.slice(),
   langs: [],
   langStrict: false,
   streamStyle: styles.DEFAULT_STYLE,

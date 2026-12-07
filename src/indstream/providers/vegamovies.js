@@ -4,6 +4,7 @@ const http = require('../http');
 const html = require('../html');
 const util = require('../util');
 const tmdb = require('../tmdb');
+const filehost = require('../filehost');
 
 const SEEDS = [
   'https://new1.vegamovies.lease',
@@ -115,6 +116,7 @@ module.exports = {
         const langLabel = groupAudioLabel(group.heading, audioOut);
         for (let d = 0; d < directs.length; d += 1) {
           const direct = directs[d];
+          if (filehost.isArchiveUrl(direct)) continue;
           const key = direct.split('?')[0].split('/').slice(-1)[0];
           if (seen[key]) continue;
           seen[key] = true;
@@ -306,6 +308,7 @@ async function resolveVcloud(net, vcloudUrl, referer) {
   let a;
   while ((a = re.exec(token))) {
     const href = a[1];
+    if (filehost.isArchiveUrl(href)) continue;
     if ((/r2\.cloudflarestorage\.com/i.test(href) || /\.r2\.dev\//i.test(href)) && out.indexOf(href) < 0) out.push(href);
   }
   return out;

@@ -3,11 +3,14 @@
 const http = require('../http');
 const util = require('../util');
 const tmdb = require('../tmdb');
+const streamProbe = require('../probe');
 
 const SITE = 'https://allmanga.to';
 const GQL = 'https://api.allanime.day/api';
 // Video host published by the site's own client config (VIDEO_SERVER_HEAD).
 const CDN = 'https://aln.youtube-anime.com';
+// Direct CDN links are challenged by an interstitial page on some networks.
+const DIRECT_VERIFY_RE = /youtube-anime\.com/i;
 const HEADERS = {
   'User-Agent': http.DEFAULT_UA,
   Referer: SITE + '/',
@@ -76,13 +79,13 @@ module.exports = {
     if (ctx.type === 'movie') {
       // Movies are listed as a single episode by this catalogue.
       const info = await gql(net, EPISODE_GQL, { showId: showId, epNum: 1 }, opts(4000));
-      out = cdnStreams(info);
+      out = await verifyDirect(net, cdnStreams(info), deadline);
       if (!out.length && (!deadline || Date.now() < deadline - 500)) {
         out = await embedStreams(net, showId, '1', opts(3500));
       }
     } else {
       const info = await gql(net, EPISODE_GQL, { showId: showId, epNum: episode }, opts(4000));
-      out = cdnStreams(info);
+      out = await verifyDirect(net, cdnStreams(info), deadline);
       if (!out.length && (!deadline || Date.now() < deadline - 500)) {
         out = await embedStreams(net, showId, String(episode), opts(3500));
       }
@@ -100,6 +103,15 @@ module.exports = {
     return unique;
   },
 };
+
+async function verifyDirect(net, streams, deadline) {
+  return streamProbe.filterStreams(net, streams, {
+    hosts: DIRECT_VERIFY_RE,
+    timeoutMs: 1500,
+    deadline: deadline,
+    concurrency: 4,
+  });
+}
 
 async function gql(net, query, variables, options) {
   const json = await net.postJson(GQL, { query: query, variables: variables }, options);

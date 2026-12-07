@@ -11,9 +11,11 @@ const PROVIDERS = [
   { id: 'vidlink', name: 'VidLink', mark: 'VK', tags: ['1080p', 'Stream', 'Very Fast'] },
   { id: 'gdmirror', name: 'GD Mirror', mark: 'GM', tags: ['1080p', 'Multi-Audio', 'Stream', 'Fast'] },
   { id: 'moviesdrive', name: 'MoviesDrive', mark: 'MD', tags: ['4K', '1080p', 'Multi-Audio', 'Download', 'Slow'] },
+  { id: 'vidrock', name: 'VidRock', mark: 'VK2', tags: ['1080p', 'Multi-Audio', 'Stream', 'Fast'] },
   { id: 'allanime', name: 'AllAnime', mark: 'AA', tags: ['1080p', 'Anime', 'Stream', 'Fast'] },
   { id: 'hianime', name: 'Hianime', mark: 'HI', tags: ['1080p', 'Anime', 'Stream', 'Fast'] },
   { id: 'animeworld', name: 'AnimeWorld', mark: 'AW', tags: ['1080p', 'Anime', 'Multi-Audio', 'Stream'] },
+  { id: 'toonix', name: 'Toonix', mark: 'TX', tags: ['1080p', 'Anime', 'Multi-Audio', 'Stream', 'Fast'] },
 ];
 
 const QUALITY_TAGS = ['4K', '1080p', '720p'];
@@ -47,7 +49,7 @@ const LANGS = ['Multi', 'Original'].concat(
 );
 
 const QUALITY_KEYS = ['2160', '1440', '1080', '720', 'auto', 'unknown'];
-const RECOMMENDED_IDS = ['hdhub', 'vidrift', 'netmirror', 'movy', 'vidy', 'vegamovies', 'allanime', 'hianime', 'animeworld'];
+const RECOMMENDED_IDS = ['hdhub', 'vidrift', 'movy', 'vidy', 'vegamovies', 'vidrock', 'hianime', 'animeworld', 'toonix'];
 const QUALITIES = [
   { id: '2160', name: '4K/2160p', mark: '4K', meta: '2160p and above' },
   { id: '1440', name: '2K/1440p', mark: '2K', meta: '1440p' },
@@ -92,7 +94,7 @@ function resolveQuality(raw) {
 
 const RECOMMENDED_ORDER = RECOMMENDED_IDS.concat(PROVIDERS.map(function (p) { return p.id; }).filter(function (id) { return RECOMMENDED_IDS.indexOf(id) < 0; }));
 const DEFAULT_CFG = {
-  p: PROVIDERS.map(function (p) { return p.id; }),
+  p: RECOMMENDED_IDS.slice(),
   sourceOrder: RECOMMENDED_ORDER.slice(),
   langs: ['Original', 'Hindi', 'English', 'Multi'],
   langStrict: false,
@@ -163,10 +165,11 @@ function pushCfg() {
 const LS_KEY = 'indstream.cfg.v3';
 
 const LS_LANG_MIGRATE = 'indstream.langDefaults.v4';
-const LS_PROVIDER_MIGRATE = 'indstream.providerDefaults.v7';
+const LS_PROVIDER_MIGRATE = 'indstream.providerDefaults.v8';
 const LS_STYLE_MIGRATE = 'indstream.styleDefault.v1';
 const LEGACY_DEFAULT_PROVIDERS = ['hdhub', 'vidrift', 'moviebox', 'hub4k'];
 const PREVIOUS_DEFAULT_PROVIDERS = ['hdhub', 'vidrift', 'netmirror', 'movy', 'vidy', 'vegamovies', 'allanime', 'hianime', 'animeworld'];
+const ALL_DEFAULT_PROVIDERS = PROVIDERS.map(function (p) { return p.id; });
 const LS_WELCOME = 'indstream.welcome.dismissed';
 const LS_PROFILES = 'indstream.profiles.v1';
 const LS_ACTIVE = 'indstream.activeProfile.v1';
@@ -190,7 +193,9 @@ function sanitizeCfg(raw) {
     const matches = function (set) {
       return merged.p.length === set.length && set.every(function (id) { return merged.p.indexOf(id) >= 0; });
     };
-    if (matches(LEGACY_DEFAULT_PROVIDERS) || matches(PREVIOUS_DEFAULT_PROVIDERS)) merged.p = providerIds.slice();
+    if (matches(LEGACY_DEFAULT_PROVIDERS) || matches(PREVIOUS_DEFAULT_PROVIDERS) || matches(ALL_DEFAULT_PROVIDERS)) {
+      merged.p = RECOMMENDED_IDS.slice();
+    }
     safeSet(LS_PROVIDER_MIGRATE, '1');
   }
   const sourceOrder = [];

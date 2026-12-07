@@ -28,6 +28,96 @@ function rangeSeekable(response) {
   return null;
 }
 
+const ARCHIVE_TYPE_RE = /application\/(?:zip|x-rar-compressed|vnd\.rar|x-7z-compressed|x-tar|gzip)/i;
+const ARCHIVE_BODY_RE = /^(?:PK\u0003\u0004|Rar!|7z\u00bc\u00af)/;
+const ERROR_BODY_RE = /not found|quota|access denied|forbidden|expired/i;
+
+// true = playable response, false = dead link, null = unclear (keep the link).
+function linkState(response) {
+  if (!response || !response.status) return null;
+  const status = Number(response.status);
+  if (status === 400 || status === 401 || status === 403 || status === 404 ||
+      status === 405 || status === 410 || status === 428 || status === 429 ||
+      status === 451) return false;
+  if (status === 500 || status === 502 || status === 503 || status === 504) return false;
+  if (status < 200 || status >= 400) return null;
+  const type = response.headers && typeof response.headers.get === 'function'
+    ? String(response.headers.get('content-type') || '')
+    : '';
+  if (ARCHIVE_TYPE_RE.test(type)) return false;
+  if (/text\/html/i.test(type)) return false;
+  if (ARCHIVE_BODY_RE.test(String(response.text || ''))) return false;
+  if (/json/i.test(type) && ERROR_BODY_RE.test(String(response.text || ''))) return false;
+  return true;
+}
+
+async function verifyLink(client, url, headers, options) {
+  const opts = options || {};
+  const net = client || http;
+  const res = await net.request(url, {
+    timeoutMs: opts.timeoutMs || 2500,
+    deadline: opts.deadline,
+    maxBytes: 4096,
+    truncate: true,
+    headers: Object.assign({}, headers || {}, { Range: 'bytes=0-1023' }),
+  });
+  return linkState(res);
+}
+
+// Repeat checks within one resolve are wasted work: providers often expose the
+// same media under more than one label. Kept short so recovery is immediate.
+const VERIFY_TTL_MS = 5000;
+const verifyCache = new Map();
+const verifyInFlight = new Map();
+
+function cachedVerify(net, stream, options) {
+  const url = String(stream.url || '');
+  if (!url) return Promise.resolve(null);
+  const cached = verifyCache.get(url);
+  if (cached && cached.expiresAt > Date.now()) return Promise.resolve(cached.state);
+  if (verifyInFlight.has(url)) return verifyInFlight.get(url);
+  const pending = verifyLink(net, url, stream.headers, options)
+    .then(function (state) {
+      verifyCache.set(url, { state: state, expiresAt: Date.now() + VERIFY_TTL_MS });
+      while (verifyCache.size > 400) {
+        verifyCache.delete(verifyCache.keys().next().value);
+      }
+      return state;
+    }, function () {
+      return null;
+    })
+    .then(function (state) {
+      verifyInFlight.delete(url);
+      return state;
+    });
+  verifyInFlight.set(url, pending);
+  return pending;
+}
+
+// Drops only streams a byte-range probe proves dead. Hosts are matched with a
+// caller-supplied regex so stable CDNs are never probed.
+async function filterStreams(client, streams, options) {
+  const list = Array.isArray(streams) ? streams : [];
+  const opts = options || {};
+  const hosts = opts.hosts;
+  if (!hosts || !list.length) return list;
+  const net = client || http;
+  const checks = list.filter(function (stream) {
+    return stream && hosts.test(String(stream.url || ''));
+  });
+  if (!checks.length) return list;
+  const dead = new Set();
+  await http.parallelMap(checks, opts.concurrency || 6, function (stream) {
+    return cachedVerify(net, stream, {
+      timeoutMs: opts.timeoutMs || 2500,
+      deadline: opts.deadline,
+    }).then(function (state) {
+      if (state === false) dead.add(stream);
+    });
+  });
+  return list.filter(function (stream) { return !dead.has(stream); });
+}
+
 function firstVariant(text, base) {
   const lines = String(text || '').split(/\r?\n/);
   for (let i = 0; i < lines.length; i += 1) {
@@ -102,6 +192,9 @@ async function probeStream(stream, ctx) {
 module.exports = {
   isLiveManifest: isLiveManifest,
   rangeSeekable: rangeSeekable,
+  linkState: linkState,
+  verifyLink: verifyLink,
+  filterStreams: filterStreams,
   firstVariant: firstVariant,
   probeStream: probeStream,
 };

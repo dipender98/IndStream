@@ -5,12 +5,14 @@ const html = require('../html');
 const util = require('../util');
 const tmdb = require('../tmdb');
 const filehost = require('../filehost');
+const streamProbe = require('../probe');
 
 const BASES = ['https://4khdhub.one', 'https://4khdhub.com'];
 const HUB_LANG_RE = /\b(hindi|english|tamil|telugu|malayalam|kannada|bengali|marathi|punjabi|dual|multi)\b/i;
 const HUB_OTHER_LANG_RE = /english|dual|multi|tamil|telugu|malayalam|kannada|bengali|marathi|punjabi|urdu|japanese|korean|chinese/;
 const HUB_QUALITY_RE = /\b(2160p|1440p|1080p|720p|480p)\b/i;
 const HUB_GATEWAY_HOST_RE = /greenmotors|hubcloud|hubdrive/i;
+const HUB_VERIFY_RE = /(?:^|\.)workers\.dev$|(?:^|\.)pixeldrain\./i;
 const OG_TITLE_RE = /<meta\s+property="og:title"\s+content="([^"]+)"/i;
 const HTML_TITLE_RE = /<title>([^<]+)<\/title>/i;
 
@@ -74,6 +76,10 @@ module.exports = {
 
     const out = [];
     const seen = {};
+    const deadLinks = new Set();
+    const linkChecks = [];
+    // Leave the racer's reserve for checks, never for unchecked one-time links.
+    const verifyAt = Number(deadline) ? Number(deadline) + 600 : 0;
     for (let i = 0; i < Math.min(2, ranked.length); i += 1) {
       if (Date.now() > deadline) break;
       const card = ranked[i].card;
@@ -132,7 +138,7 @@ module.exports = {
             const audio = fileAudio || audioLang || lang;
             if (seen[file.url]) continue;
             seen[file.url] = true;
-            out.push({
+            const stream = {
               provider: module.exports.name,
               url: file.url,
               type: file.url.indexOf('.m3u8') >= 0 ? 'hls' : file.url.indexOf('.mpd') >= 0 ? 'dash' : 'mp4',
@@ -143,14 +149,36 @@ module.exports = {
               title: (module.exports.name + ' ' + qText).trim(),
               releaseText: String(item.title || '').slice(0, 300),
               headers: { Referer: referer, 'User-Agent': http.DEFAULT_UA },
-            });
+            };
+            out.push(stream);
+            if (HUB_VERIFY_RE.test(hostOf(file.url))) {
+              if (verifyAt && Date.now() + 1200 >= verifyAt) {
+                deadLinks.add(stream.url);
+              } else {
+                linkChecks.push(streamProbe.verifyLink(net, stream.url, stream.headers, {
+                  timeoutMs: 1500,
+                  deadline: verifyAt || undefined,
+                }).then(function (state) {
+                  if (state === false) deadLinks.add(stream.url);
+                }, function () {}));
+              }
+            }
           }
         }
       }
     }
-    return out;
+    if (linkChecks.length) await Promise.all(linkChecks);
+    return out.filter(function (stream) { return !deadLinks.has(stream.url); });
   },
 };
+
+function hostOf(url) {
+  try {
+    return new URL(url).hostname;
+  } catch (error) {
+    return '';
+  }
+}
 
 function hubParseCards(htmlText, base) {
   const out = [];

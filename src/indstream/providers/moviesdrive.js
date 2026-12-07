@@ -54,7 +54,7 @@ module.exports = {
       ctx.log('moviesdrive: no search results');
       return [];
     }
-    const ranked = rankCards(search.cards, title, year, type, season).slice(0, 2);
+    const ranked = rankCards(search.cards, title, year, type, season).slice(0, 3);
     if (!ranked.length) return [];
 
     const out = [];
@@ -84,7 +84,7 @@ module.exports = {
         .filter(function (group) { return group.height >= FLOOR; })
         .filter(function (group) { return type !== 'tv' || group.season !== false; })
         .sort(function (a, b) { return b.height - a.height; })
-        .slice(0, 2);
+        .slice(0, 3);
       if (!groups.length) continue;
 
       const pages = await Promise.all(groups.map(function (group) {
@@ -109,7 +109,7 @@ module.exports = {
           }
         }
       }
-      if (out.length) break;
+      if (out.length >= 6) break;
     }
     return out;
   },

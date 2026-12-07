@@ -58,11 +58,14 @@ module.exports = {
     if (!servers.length || !alive()) return [];
 
     const out = [];
-    for (let i = 0; i < servers.length && alive(300); i += 1) {
+    const limit = Math.min(servers.length, 2);
+    for (let i = 0; i < limit && alive(300); i += 1) {
       const streams = await resolveEmbed(net, servers[i], opts(3500));
       streams.forEach(function (stream) {
         out.push(stream);
       });
+      // A 1080p source is the best this catalogue offers; further embeds only add duplicates.
+      if (out.some(function (stream) { return (stream.height || 0) >= 1080; })) break;
     }
 
     const seen = {};

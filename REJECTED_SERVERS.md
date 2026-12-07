@@ -195,6 +195,21 @@ Do not re-add without a fresh owner decision.
 | vidbinge | VidBinge | DNS/TLS failure across fronts (2026 sweep) |
 | vidsrc-sh | Vidsrc.sh | Works end-to-end but 1080p ceiling, 7.2 KB wasm decryptor, token gate after ~15-20 resolves, title-mismatch risk (2026 sweep) |
 
+## Local probes (2026-12-07, this machine)
+
+Evidence for issues fixed in code (providers remain in addon unless noted; broken outputs are filtered).
+
+| Provider / source | Endpoint / sample | Result | Action |
+|---|---|---|---|
+| VidLink (`vidlink`) | `vidlink.pro/api/b/.../playlist?id=...` proxy URL (`surge.flooderrr.store/mp/...m3u8`) | Upstream player hits the same proxy URL and receives HTTP 428; direct probe also returns 429/428. No working media URL observed. | Kept out of Recommended. Resolver now drops dead proxy links and only emits verified media. |
+| AllAnime (`allanime`) | `aln.youtube-anime.com/data2/media2/videos/.../sub/1.mp4` (multiple titles, provider/browser/no-referer headers) | HTTP 403 Cloudflare challenge on every tested direct link. | Removed from Recommended. Direct links are verified before emit. |
+| 4KHDHub / HdHub (`hub4k`, `hdhub`) | `*.workers.dev` drive links and Google `video-downloads.googleusercontent.com` links | workers.dev links returned 403 JSON `{"error":{"message":"File not found"}}` or quota/dead responses; some Google links returned 400 HTML dead pages. | `hub4k` stays out of Recommended. HdHub/Hub4K now verify these hosts and drop proven-dead links; archive payloads (PK/RAR/7z) are rejected. |
+| Vegamovies R2 archive (`vegamovies`) | `*.r2.cloudflarestorage.com/...John.Wick...720p...Vegamovies...zip?X-Amz-...` | HTTP 206 `application/octet-stream`, body starts with `PK` (ZIP archive, not media). | Archive URLs/signatures filtered before emit. |
+| Movy/Vidy auto mirror (`movy`/`vidy`) | `sun1.warmsquare.top/.../index.m3u8` | HTTP 500 with non-m3u8 body; `sun2.warmsquare.top` returned 200 `application/vnd.apple.mpegurl`. | Only `warmsquare.top` auto mirrors are verified (cached); dead nodes dropped. `/vd/` and `/vdb/` are the same media path and are deduped. |
+| vidsrc.rip / embed.su / vidsrc.nl / player.vidsrc.co (embed shells) | `/embed/movie/tt1375666` (2026-12-07, local probe) | 200 HTML "Redirecting..." pages with parklogic router/adblock-detection script; no direct media/API. | Not added. |
+| vidsrc.su | `https://vidsrc.su/embed/movie/tt1375666` (2026-12-07, local probe) | 200 SPA shell (Vite app, no direct media/API observed). | Not added. |
+| videasy.net / xprime.tv / backend.xprime.tv | `player.videasy.net` / `videasy.net` / `xprime.tv` (2026-12-07, local probe) | videasy domains resolved to failing .to host from this environment; xprime pages returned small redirect-like shells. | Not added. |
+
 ## How to add a provider
 
 1. Read this file first; do not re-attempt a rejected source without new evidence.

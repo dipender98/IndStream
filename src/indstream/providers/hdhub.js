@@ -3,11 +3,14 @@
 const http = require('../http');
 const util = require('../util');
 const tmdb = require('../tmdb');
+const streamProbe = require('../probe');
 
 const BASE = 'https://hdhub.thevolecitor.qzz.io';
 
 // These hosts serve HTML file pages, not media; the player cannot use them.
 const FILE_PAGE_RE = /(?:^|\/\/)(?:[^/]+\.)?(?:hubdrive|hubcloud|hubcdn|gdrive)[^/]*\.[a-z]{2,}(?:\/|\?|$)/i;
+// Drive and pixeldrain links expire or hit quotas; some HLS edges reject hotlinks.
+const VERIFY_RE = /googleusercontent\.com|pixeldrain\.|cloudwindow-route\./i;
 
 // The addon tags each release with the catalog it came from as the trailing
 // "Host | Source" token; release group tags can point somewhere else.
@@ -105,9 +108,15 @@ module.exports = {
         headers: { 'User-Agent': http.DEFAULT_UA },
       });
     });
-    if (out.length) await tmdb.awaitMeta(ctx, 400);
-    ctx.log('hdhub: ' + out.length + ' streams');
-    return out;
+    const live = await streamProbe.filterStreams(net, out, {
+      hosts: VERIFY_RE,
+      timeoutMs: 2000,
+      deadline: ctx.deadline,
+      concurrency: 8,
+    });
+    if (live.length) await tmdb.awaitMeta(ctx, 400);
+    ctx.log('hdhub: ' + live.length + ' streams');
+    return live;
   },
 };
 

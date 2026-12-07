@@ -3,6 +3,7 @@
 const http = require('../http');
 const util = require('../util');
 const tmdb = require('../tmdb');
+const streamProbe = require('../probe');
 
 const BASE = 'https://api.wecollege.net';
 const GOLDEN = 0x9e3779b9 | 0;
@@ -19,13 +20,42 @@ const MIN_PRIMARY_SOURCES = 4;
 const SEED_TTL_MS = 20000;
 const SOURCE_TTL_MS = 60000;
 const BLOCK_COOLDOWN_MS = 60000;
+const FORBIDDEN_LIMIT = 3;
+// Fallback mirrors return their playlist inline; dead nodes answer 5xx.
+const AUTO_VERIFY_RE = /warmsquare\.top/i;
 
-// Shared across providers so repeat lookups do not re-hit the upstream API.
+// Shared caches are namespaced per provider by the caller.
 const seedCache = new Map();
 const seedInFlight = new Map();
 const sourceCache = new Map();
 const sourceInFlight = new Map();
-let blockedUntil = 0;
+
+// One provider's rejected request must not silence the others.
+function createThrottle() {
+  return { until: 0, forbidden: 0 };
+}
+
+function blocked(throttle) {
+  return !!throttle && Date.now() < throttle.until;
+}
+
+function noteStatus(throttle, status, critical) {
+  if (!throttle) return;
+  if (status === 429) {
+    throttle.until = Date.now() + BLOCK_COOLDOWN_MS;
+    throttle.forbidden = 0;
+    return;
+  }
+  if (status === 403) {
+    throttle.forbidden += 1;
+    if (critical || throttle.forbidden >= FORBIDDEN_LIMIT) {
+      throttle.until = Date.now() + BLOCK_COOLDOWN_MS;
+      throttle.forbidden = 0;
+    }
+    return;
+  }
+  if (status >= 200 && status < 400) throttle.forbidden = 0;
+}
 
 function u32(value) {
   return value >>> 0;
@@ -131,7 +161,7 @@ function sources(plainText) {
   arr.forEach(function (item) {
     if (!item || typeof item.url !== 'string' || item.url.indexOf('http') !== 0) return;
     out.push({
-      url: item.url,
+      url: item.url.replace(/\/vdb\//i, '/vd/'),
       quality: String(item.quality || ''),
       language: String(item.language || item.audio || item.lang || item.audioLanguage || ''),
     });
@@ -191,27 +221,33 @@ function pruneCache(map, ttlKey, maxSize) {
   }
 }
 
-async function apiRequest(net, url, headers, timeoutMs, deadline, options) {
-  if (Date.now() < blockedUntil) return null;
+async function apiRequest(net, url, headers, timeoutMs, deadline, throttle, critical, options) {
+  if (blocked(throttle)) return null;
   let res = null;
   try {
     res = await net.request(url, Object.assign({ timeoutMs: timeoutMs, deadline: deadline, headers: headers }, options || {}));
   } catch (error) {
     res = null;
   }
-  if (res && (res.status === 403 || res.status === 429)) {
-    blockedUntil = Date.now() + BLOCK_COOLDOWN_MS;
-  }
+  if (res) noteStatus(throttle, res.status, critical === true);
   return res;
 }
 
-async function getSeed(net, mediaId, headers, deadline) {
+async function getSeed(net, mediaId, headers, deadline, throttle) {
   const key = String(mediaId);
   const cached = seedCache.get(key);
   if (cached && cached.expiresAt > Date.now()) return cached.seed;
   if (seedInFlight.has(key)) return seedInFlight.get(key);
   const promise = (async function () {
-    const res = await apiRequest(net, BASE + '/seed?mediaId=' + encodeURIComponent(mediaId), headers, 5000, deadline);
+    const res = await apiRequest(
+      net,
+      BASE + '/seed?mediaId=' + encodeURIComponent(mediaId),
+      headers,
+      5000,
+      deadline,
+      throttle,
+      true
+    );
     let seed = '';
     if (res && res.ok) {
       try { seed = (JSON.parse(res.text || '{}').seed || '').trim(); } catch (error) { seed = ''; }
@@ -234,6 +270,7 @@ function createProvider(options) {
     Referer: referer,
     Origin: origin,
   };
+  const throttle = createThrottle();
 
   return {
     id: id,
@@ -274,20 +311,28 @@ function createProvider(options) {
 
       const cachedSource = sourceCache.get(cacheKey);
       if (cachedSource && Date.now() - cachedSource.at < SOURCE_TTL_MS) {
-        return buildStreams(config, providerHeaders, cachedSource.sources);
+        return filterAutos(net, buildStreams(config, providerHeaders, cachedSource.sources), deadline);
       }
 
       let pending = sourceInFlight.get(cacheKey);
       if (!pending) {
         pending = (async function () {
-          const seed = await getSeed(net, mediaId, headers, deadline);
+          const seed = await getSeed(net, mediaId, headers, deadline, throttle);
           if (!seed) return [];
           const query = buildQuery(queryParams, seed);
 
           const runLanes = function (batch) {
             return http.parallelMap(batch, batch.length, async function (lane) {
-              if (Date.now() >= deadline || Date.now() < blockedUntil) return [];
-              const cipherRes = await apiRequest(net, BASE + '/' + lane + '/sources?' + query, headers, 4500, deadline);
+              if (Date.now() >= deadline || blocked(throttle)) return [];
+              const cipherRes = await apiRequest(
+                net,
+                BASE + '/' + lane + '/sources?' + query,
+                headers,
+                4500,
+                deadline,
+                throttle,
+                false
+              );
               if (!cipherRes || !cipherRes.ok || !cipherRes.text) return [];
               return sources(decrypt(cipherRes.text, seed, numericId));
             }).then(function (lists) {
@@ -301,8 +346,8 @@ function createProvider(options) {
           const primary = ordered.slice(0, PRIMARY_BATCH);
           const rest = ordered.slice(PRIMARY_BATCH);
           let collected = await runLanes(primary);
-          let usable = dedupeSources(collected).filter(usableSource).length;
-          if (usable < MIN_PRIMARY_SOURCES && rest.length && Date.now() < deadline && Date.now() >= blockedUntil) {
+          let usable = collected.filter(usableSource).length;
+          if (usable < MIN_PRIMARY_SOURCES && rest.length && Date.now() < deadline && !blocked(throttle)) {
             const extra = await runLanes(rest);
             collected = collected.concat(extra);
           }
@@ -319,7 +364,7 @@ function createProvider(options) {
       }
 
       const all = await pending;
-      const out = buildStreams(config, providerHeaders, all);
+      const out = await filterAutos(net, buildStreams(config, providerHeaders, all), deadline);
       if (out.length) await tmdb.awaitMeta(ctx, 400);
       return out;
     },
@@ -335,15 +380,36 @@ function createProvider(options) {
   };
 }
 
+// The API exposes the same media under /vd/ and /vdb/; keep one copy,
+// preferring the canonical /vd/ path.
+function sourceKey(url) {
+  return String(url || '').replace(/\/vdb\//i, '/vd/');
+}
+
 function dedupeSources(list) {
-  const seen = {};
-  const out = [];
+  const seen = new Map();
   (list || []).forEach(function (item) {
-    if (!item || !item.url || seen[item.url]) return;
-    seen[item.url] = true;
-    out.push(item);
+    if (!item || !item.url) return;
+    const key = sourceKey(item.url);
+    const existing = seen.get(key);
+    if (!existing) {
+      seen.set(key, item);
+      return;
+    }
+    if (/\/vdb\//i.test(existing.url) && !/\/vdb\//i.test(item.url)) seen.set(key, item);
   });
+  const out = [];
+  seen.forEach(function (item) { out.push(item); });
   return out;
+}
+
+async function filterAutos(net, streams, deadline) {
+  return streamProbe.filterStreams(net, streams, {
+    hosts: AUTO_VERIFY_RE,
+    timeoutMs: 1500,
+    deadline: deadline,
+    concurrency: 2,
+  });
 }
 
 function buildStreams(config, providerHeaders, list) {
@@ -376,4 +442,8 @@ module.exports = {
   sources: sources,
   doubleEncode: doubleEncode,
   buildQuery: buildQuery,
+  dedupeSources: dedupeSources,
+  createThrottle: createThrottle,
+  noteStatus: noteStatus,
+  blocked: blocked,
 };

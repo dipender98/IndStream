@@ -280,6 +280,55 @@ test('isLiveManifest detects live and VOD playlists', function () {
   assert.strictEqual(streamProbe.isLiveManifest('<MPD type="static" mediaPresentationDuration="PT2H"></MPD>', 'dash'), false);
   assert.strictEqual(streamProbe.isLiveManifest('', 'hls'), false);
 });
+test('linkState rejects dead bytes and keeps playable responses', function () {
+  const typed = function (type, text) {
+    return {
+      status: 206,
+      headers: { get: function () { return type; } },
+      text: text || '',
+    };
+  };
+  assert.strictEqual(streamProbe.linkState(null), null);
+  assert.strictEqual(streamProbe.linkState({ status: 400 }), false);
+  assert.strictEqual(streamProbe.linkState({ status: 403 }), false);
+  assert.strictEqual(streamProbe.linkState({ status: 428 }), false);
+  assert.strictEqual(streamProbe.linkState({ status: 429 }), false);
+  assert.strictEqual(streamProbe.linkState({ status: 404 }), false);
+  assert.strictEqual(streamProbe.linkState({ status: 503 }), false);
+  assert.strictEqual(streamProbe.linkState(typed('video/x-matroska')), true);
+  assert.strictEqual(streamProbe.linkState(typed('application/octet-stream')), true);
+  assert.strictEqual(streamProbe.linkState(typed('application/zip')), false);
+  assert.strictEqual(streamProbe.linkState(typed('text/html')), false);
+  assert.strictEqual(streamProbe.linkState(typed('application/octet-stream', 'PK\u0003\u0004rest')), false);
+  assert.strictEqual(streamProbe.linkState(typed('application/json', '{"error":{"message":"File not found"}}')), false);
+});
+test('filterStreams probes only matching hosts and drops proven dead links', async function () {
+  const seen = [];
+  const client = {
+    request: function (url) {
+      seen.push(url);
+      return Promise.resolve({
+        status: url.indexOf('dead') >= 0 ? 403 : 206,
+        headers: { get: function () { return 'video/mp4'; } },
+        text: '',
+      });
+    },
+  };
+  const streams = [
+    { url: 'https://dead.example.com/a.mp4' },
+    { url: 'https://live.example.com/b.mp4' },
+    { url: 'https://stable.example.net/c.mp4' },
+  ];
+  const out = await streamProbe.filterStreams(client, streams, {
+    hosts: /example\.com/,
+    timeoutMs: 50,
+  });
+  assert.deepStrictEqual(out.map(function (s) { return s.url; }), [
+    'https://live.example.com/b.mp4',
+    'https://stable.example.net/c.mp4',
+  ]);
+  assert.deepStrictEqual(seen.sort(), ['https://dead.example.com/a.mp4', 'https://live.example.com/b.mp4']);
+});
 test('junk samples and non-http urls are dropped', function () {
   const out = finalize.finalizeStreams([
     fakeStream({ url: 'https://x/720', height: 720 }),
@@ -1028,6 +1077,14 @@ test('sources parses decrypted payload', function () {
   ] });
   assert.strictEqual(wecollege.sources(json).length, 1);
 });
+test('sources canonicalizes the duplicate edge path', function () {
+  const json = JSON.stringify({ sources: [
+    { url: 'https://cdn.example.com/vdb/a/index-s1080p.m3u8', quality: '1080p' },
+  ] });
+  const out = wecollege.sources(json);
+  assert.strictEqual(out.length, 1);
+  assert.strictEqual(out[0].url, 'https://cdn.example.com/vd/a/index-s1080p.m3u8');
+});
 test('decrypt rejects payloads without the expected marker', function () {
   assert.strictEqual(wecollege.decrypt('bm90LWVub3VnaA', 'seed', 27205), '');
   assert.strictEqual(wecollege.decrypt('', 'seed', 27205), '');
@@ -1042,6 +1099,35 @@ test('movy and vidy use distinct upstream lanes', function () {
   assert.ok(movy._test.lanes.indexOf('denver') >= 0);
   assert.ok(vidy._test.lanes.indexOf('vegas') >= 0);
   assert.ok(vidy._test.referer.indexOf('vidy') >= 0);
+});
+test('dedupeSources collapses duplicate edge paths', function () {
+  const out = wecollege.dedupeSources([
+    { url: 'https://cdn.example.com/vdb/a/index-s1080p.m3u8', quality: '1080p' },
+    { url: 'https://cdn.example.com/vd/a/index-s1080p.m3u8', quality: '1080p' },
+    { url: 'https://cdn.example.com/vd/b/index-s720p.m3u8', quality: '720p' },
+  ]);
+  assert.strictEqual(out.length, 2);
+  assert.ok(out[0].url.indexOf('/vd/') >= 0);
+  assert.ok(out[1].url.indexOf('/vd/b/') >= 0);
+});
+test('a blocked provider does not silence the others', function () {
+  const first = wecollege.createThrottle();
+  const second = wecollege.createThrottle();
+  wecollege.noteStatus(first, 429, false);
+  assert.strictEqual(wecollege.blocked(first), true);
+  assert.strictEqual(wecollege.blocked(second), false);
+});
+test('repeated 403s trip the throttle but a success resets it', function () {
+  const throttle = wecollege.createThrottle();
+  wecollege.noteStatus(throttle, 403, false);
+  wecollege.noteStatus(throttle, 403, false);
+  assert.strictEqual(wecollege.blocked(throttle), false);
+  wecollege.noteStatus(throttle, 200, false);
+  wecollege.noteStatus(throttle, 403, false);
+  wecollege.noteStatus(throttle, 403, false);
+  assert.strictEqual(wecollege.blocked(throttle), false);
+  wecollege.noteStatus(throttle, 403, false);
+  assert.strictEqual(wecollege.blocked(throttle), true);
 });
 
 section('vidlink');
@@ -1074,6 +1160,20 @@ test('toStreams maps qualities and captions without faking audio', function () {
 test('toStreams returns empty for missing stream data', function () {
   assert.deepStrictEqual(vidlink._test.toStreams(null), []);
   assert.deepStrictEqual(vidlink._test.toStreams({ stream: { qualities: {} } }), []);
+});
+test('toStreams drops non-media pages and proxies signed media links', function () {
+  const out = vidlink._test.toStreams({ stream: { qualities: {
+    '1080': { type: 'mp4', requiresProxy: true, url: 'https://bcdn.example.com/a.mp4?sign=abc&t=1&foo=bar', headers: {} },
+    '720': { type: 'mp4', requiresProxy: false, url: 'https://www.example.net/movie-title--hmp4.htm', headers: {} },
+    '480': { type: 'mp4', requiresProxy: false, url: 'https://www.example.net/info/title-1-480P', headers: {} },
+  } } });
+  assert.strictEqual(out.length, 1);
+  assert.ok(out[0].url.indexOf('https://surge.flooderrr.store/mp/a.mp4?') === 0);
+  assert.ok(out[0].url.indexOf('sign=abc') >= 0);
+  assert.ok(out[0].url.indexOf('foo=bar') < 0);
+  const decoded = decodeURIComponent(out[0].url);
+  assert.ok(decoded.indexOf('"Referer":"https://vidlink.pro/"') >= 0);
+  assert.ok(decoded.indexOf('host=https://bcdn.example.com') >= 0);
 });
 
 section('gdmirror');
@@ -1407,6 +1507,11 @@ test('hubFileButtons prefers var pxl over the static pxl-1 href', function () {
   assert.strictEqual(buttons.length, 1);
   assert.strictEqual(buttons[0].url, 'https://pixeldrain.dev/api/file/REAL4567');
 });
+test('isArchiveUrl catches signed archive links without a query-free suffix', function () {
+  assert.strictEqual(filehost.isArchiveUrl('https://r2.example.com/hub2/movie.720p.zip?X-Amz-Signature=abc'), true);
+  assert.strictEqual(filehost.isArchiveUrl('https://r2.example.com/hub2/movie.720p.mkv?X-Amz-Signature=abc'), false);
+  assert.strictEqual(filehost.isArchiveUrl('https://cdn.example.com/show.s01.rar#x'), true);
+});
 
 section('tmdb ids');
 test('normalizeImdbId accepts bare ids and urls', function () {
@@ -1473,7 +1578,7 @@ test('registry contract', function () {
   const ids = {};
   assert.deepStrictEqual(
     providers.PROVIDERS.map(function (provider) { return provider.id; }),
-    ['hdhub', 'vidrift', 'moviebox', 'hub4k', 'netmirror', 'vegamovies', 'vidbolt', 'movy', 'vidy', 'vidlink', 'gdmirror', 'moviesdrive', 'allanime', 'hianime', 'animeworld']
+    ['hdhub', 'vidrift', 'moviebox', 'hub4k', 'netmirror', 'vegamovies', 'vidbolt', 'movy', 'vidy', 'vidlink', 'gdmirror', 'moviesdrive', 'allanime', 'hianime', 'animeworld', 'vidrock', 'toonix']
   );
   providers.PROVIDERS.forEach(function (provider) {
     assert.ok(provider.id, 'missing id');
@@ -1803,6 +1908,23 @@ test('style default stays in sync across server and UI', function () {
   assert.ok(ui.indexOf("streamStyle: '" + styles.DEFAULT_STYLE + "'") >= 0, 'UI config default');
   assert.ok(ui.indexOf("const DEFAULT_STYLE = '" + styles.DEFAULT_STYLE + "'") >= 0, 'UI fallback default');
   assert.ok(page.indexOf('value="' + styles.DEFAULT_STYLE + '"') >= 0, 'page initial option');
+});
+test('recommended sources stay in sync across server and UI', function () {
+  const root = path.join(__dirname, '..');
+  const server = fs.readFileSync(path.join(root, 'index.js'), 'utf8');
+  const ui = fs.readFileSync(path.join(root, 'public', 'app.js'), 'utf8');
+  const read = function (text) {
+    const match = text.match(/const RECOMMENDED_IDS = (\[[^\]]+\]);/);
+    return match ? JSON.parse(match[1].replace(/'/g, '"')) : null;
+  };
+  const serverList = read(server);
+  const uiList = read(ui);
+  assert.ok(serverList && uiList, 'both layers declare the default sources');
+  assert.deepStrictEqual(serverList, uiList);
+  assert.strictEqual(serverList.indexOf('netmirror'), -1, 'down source must not be recommended');
+  assert.strictEqual(serverList.indexOf('allanime'), -1, 'challenged source must not be recommended');
+  assert.ok(/p:\s*RECOMMENDED_IDS\.slice\(\)/.test(server), 'server defaults to the recommended set');
+  assert.ok(/p:\s*RECOMMENDED_IDS\.slice\(\)/.test(ui), 'UI defaults to the recommended set');
 });
 test('every preset renders without throwing', function () {
   styles.STYLE_IDS.forEach(function (id) {
