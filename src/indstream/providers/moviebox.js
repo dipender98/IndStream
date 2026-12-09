@@ -7,6 +7,7 @@ const tmdb = require('../tmdb');
 
 const HOST = 'h5-api.aoneroom.com';
 const BASE = 'https://' + HOST;
+const H5 = 'https://h5.aoneroom.com';
 const REFERER = 'https://movieboxonline.net/';
 const TOKEN_TTL_MS = 30 * 60 * 1000;
 
@@ -16,7 +17,6 @@ const MOBILE_HOSTS = [
   'https://api4.aoneroom.com',
   'https://api4sg.aoneroom.com',
   'https://api3.aoneroom.com',
-  'https://api6sg.aoneroom.com',
   'https://apig.inmoviebox.com',
   'https://apii.inmoviebox.com',
   'https://api7.aoneroom.com',
@@ -626,7 +626,7 @@ async function webSubjectStreams(ref, baseHeaders, type, seasonKey, episodeKey, 
   const net = ctx.http || http;
   let detailPath = ref.detailPath;
   if (!detailPath) {
-    const json = await net.getJson(BASE + '/wefeed-h5-bff/web/post/list/subject?id=' + encodeURIComponent(ref.id), {
+    const json = await net.getJson(H5 + '/wefeed-h5-bff/web/post/list/subject?id=' + encodeURIComponent(ref.id), {
       timeoutMs: 8000,
       headers: baseHeaders,
     });

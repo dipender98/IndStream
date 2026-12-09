@@ -7,11 +7,9 @@ const tmdb = require('../tmdb');
 const filehost = require('../filehost');
 
 const SEEDS = [
-  'https://new1.vegamovies.lease',
-  'https://new2.vegamovies.futbol',
+  'https://vegamoviez.cv',
   'https://vegamovies.latino',
-  'https://vegamovis.nl',
-  'https://1vegamovies.pics',
+  'https://new1.vegamovies.lease',
 ];
 const INTENT_KEY = 'res_index_probe';
 const INTENT = 'bahubali';
@@ -24,7 +22,7 @@ const HEADING_RE = /<(h[1-6])[^>]*>([\s\S]*?)<\/\1>/gi;
 const FASTDL_RE = /https?:\/\/fastdl\.[a-z]{2,10}\/embed(?:\.php)?\?download=[A-Za-z0-9_\-]+/gi;
 const VCLOUD_RE = /https?:\/\/vcloud\.[a-z]{2,10}\/[A-Za-z0-9_\-]{6,}/gi;
 // Non-global copy for one-off tests: a global regex keeps lastIndex between calls.
-const GATEWAY_RE = /^https?:\/\/(?:nexdrive\.[a-z]{2,10}\/genxfm|fastdl\.[a-z]{2,10}\/embed(?:\.php)?\?download=|vcloud\.[a-z]{2,10}\/[A-Za-z0-9_\-]{6,})/i;
+const GATEWAY_RE = /^https?:\/\/(?:nexdrive\.[a-z]{2,10}\/genxfm|gdflix\.[a-z]{2,10}\/|filepress\.[a-z]{2,10}\/|fastdl\.[a-z]{2,10}\/embed(?:\.php)?\?download=|vcloud\.[a-z]{2,10}\/[A-Za-z0-9_\-]{6,})/i;
 const GATEWAY_LIMIT = 8;
 const DIRECT_RE = /https?:\/\/video-downloads\.googleusercontent\.com\/[^"'\s<>]+/;
 const R2_RE = /https?:\/\/[^"'\s<>]*r2\.cloudflarestorage\.com\/[^"'\s<>]*/gi;
@@ -153,27 +151,84 @@ module.exports = {
   },
 };
 
+async function probeSeed(net, seed, timeoutMs) {
+  try {
+    const res = await net.request(seed + PROROBE, {
+      timeoutMs: timeoutMs,
+      headers: { Referer: seed + '/', 'User-Agent': http.DEFAULT_UA, Accept: 'application/json' },
+    });
+    if (!res || !res.ok) return null;
+    let json = null;
+    try { json = JSON.parse(res.text || ''); } catch (e) { return null; }
+    if (!json || !(typeof json.found === 'number' || Array.isArray(json.hits))) return null;
+    return { base: util.originOf(res.url) || seed };
+  } catch (e) { return null; }
+}
+
+async function raceSeeds(net, candidates, timeoutMs) {
+  const jobs = candidates.map(function (seed) { return probeSeed(net, seed, timeoutMs); });
+  return http.firstSuccess(jobs, function (value) { return !!value; });
+}
+
+function domainPicksFrom(htmls) {
+  const counts = {};
+  const re = /https?:\/\/[a-z0-9.\-]*?(?:vegamovies|vegamoviez)\.[a-z]{2,10}/gi;
+  (htmls || []).forEach(function (html) {
+    let match;
+    re.lastIndex = 0;
+    while ((match = re.exec(String(html || '')))) {
+      const origin = util.originOf(match[0]);
+      if (origin) counts[origin] = (counts[origin] || 0) + 1;
+    }
+  });
+  return Object.keys(counts).sort(function (a, b) { return counts[b] - counts[a]; });
+}
+
+async function remoteSeed(net, deadline) {
+  try {
+    const budget = deadline - Date.now();
+    const timeoutMs = Number.isFinite(budget) ? Math.max(600, Math.min(6000, budget)) : 6000;
+    const json = await net.getJson('https://raw.githubusercontent.com/phisher98/TVVVV/refs/heads/main/domains.json', {
+      timeoutMs: timeoutMs,
+      headers: { 'User-Agent': http.DEFAULT_UA },
+    });
+    if (!json || typeof json !== 'object') return '';
+    const keys = Object.keys(json);
+    for (let i = 0; i < keys.length; i += 1) {
+      if (String(keys[i]).toLowerCase() === 'vegamovies') {
+        const value = String(json[keys[i]] || '').trim().replace(/\/+$/, '');
+        return value.indexOf('http') === 0 ? value : '';
+      }
+    }
+  } catch (e) { /* fall through */ }
+  return '';
+}
+
 async function resolveBase(net, deadline) {
   if (healedBase && Date.now() - healedAt < HEAL_TTL_MS) return healedBase;
   if (Date.now() > deadline) return '';
   const budget = deadline - Date.now();
   const timeoutMs = Number.isFinite(budget) ? Math.max(600, Math.min(12000, budget)) : 12000;
-  const jobs = SEEDS.map(function (seed) {
-    return Promise.resolve()
-      .then(function () {
-        return net.getJson(seed + PROROBE, {
-          timeoutMs: timeoutMs,
-          headers: { Referer: seed + '/', 'User-Agent': http.DEFAULT_UA, Accept: 'application/json' },
-        });
-      })
-      .then(function (probe) { return { seed: seed, probe: probe }; }, function () { return null; });
-  });
-  const hit = await http.firstSuccess(jobs, function (value) {
-    return !!(value && value.probe &&
-      (typeof value.probe.found === 'number' || Array.isArray(value.probe.hits)));
-  });
+  let hit = await raceSeeds(net, SEEDS, timeoutMs);
+  if (!hit && Date.now() <= deadline) {
+    const extra = [];
+    const remote = await remoteSeed(net, deadline);
+    if (remote && SEEDS.indexOf(remote) < 0) extra.push(remote);
+    const homepages = await http.parallelMap(SEEDS, 3, function (seed) {
+      if (Date.now() > deadline) return '';
+      return net.getText(seed + '/', {
+        timeoutMs: timeoutMs,
+        headers: { Referer: seed + '/', 'User-Agent': http.DEFAULT_UA },
+      });
+    });
+    domainPicksFrom(homepages).forEach(function (origin) {
+      if (extra.indexOf(origin) < 0 && SEEDS.indexOf(origin) < 0) extra.push(origin);
+    });
+    const fresh = extra.slice(0, 4);
+    if (fresh.length) hit = await raceSeeds(net, fresh, timeoutMs);
+  }
   if (!hit) return '';
-  healedBase = hit.seed;
+  healedBase = hit.base;
   healedAt = Date.now();
   return healedBase;
 }
@@ -198,6 +253,9 @@ function parseSearchHits(json, base) {
 function rankSearch(hits, title, year, type) {
   const wanted = String(title || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').trim();
   const tokens = wanted.split(/\s+/).filter(Boolean);
+  const firstToken = tokens.filter(function (tok) {
+    return ['the', 'a', 'an'].indexOf(tok) < 0;
+  })[0] || tokens[0] || '';
   return hits
     .map(function (hit) {
       const t = hit.title.toLowerCase();
@@ -206,7 +264,10 @@ function rankSearch(hits, title, year, type) {
       const score = tokens.length ? tokenHits / tokens.length : 0;
       return { hit: hit, score: score, matchYear: matchYear };
     })
-    .filter(function (r) { return r.score >= 0.6; })
+    .filter(function (r) {
+      if (r.score < 0.6) return false;
+      return !firstToken || r.hit.title.toLowerCase().indexOf(firstToken) >= 0;
+    })
     .sort(function (a, b) {
       if (a.matchYear !== b.matchYear) return a.matchYear ? -1 : 1;
       return b.score - a.score;
@@ -235,6 +296,18 @@ function extractDownloadGroups(documentText) {
   while ((match = btnRe.exec(source))) {
     tokens.push({ kind: 'btn', href: match[1], pos: match.index });
   }
+  const seenToken = {};
+  tokens.forEach(function (t) {
+    if (t.kind === 'btn') seenToken[t.pos + '|' + t.href] = true;
+  });
+  const anchorRe = /<a\b[^>]*href="([^"]+)"[^>]*>/gi;
+  while ((match = anchorRe.exec(source))) {
+    if (!GATEWAY_RE.test(match[1])) continue;
+    const key = match.index + '|' + match[1];
+    if (seenToken[key]) continue;
+    seenToken[key] = true;
+    tokens.push({ kind: 'btn', href: match[1], pos: match.index });
+  }
   tokens.sort(function (a, b) { return a.pos - b.pos; });
   const groups = [];
   let heading = '';
@@ -254,6 +327,9 @@ function extractDownloadGroups(documentText) {
 }
 
 async function resolveGateway(net, gatewayUrl, referer, deadline) {
+  if (/^https?:\/\/vcloud\./i.test(String(gatewayUrl || ''))) {
+    return resolveVcloud(net, gatewayUrl, referer);
+  }
   let body = '';
   try {
     body = await net.getText(gatewayUrl, {
@@ -326,6 +402,25 @@ async function resolveVcloud(net, vcloudUrl, referer) {
     const href = a[1];
     if (filehost.isArchiveUrl(href)) continue;
     if ((/r2\.cloudflarestorage\.com/i.test(href) || /\.r2\.dev\//i.test(href)) && out.indexOf(href) < 0) out.push(href);
+  }
+  const gpdlLinks = [];
+  const gpdlRe = /https?:\/\/[^"' ]*gpdl[^"' ]*hubcloud[^"' ]+/gi;
+  let gm;
+  while ((gm = gpdlRe.exec(String(token || '')))) {
+    if (gpdlLinks.indexOf(gm[0]) < 0) gpdlLinks.push(gm[0]);
+  }
+  if (gpdlLinks.length) {
+    const lists = await http.parallelMap(gpdlLinks, 2, async function (href) {
+      try {
+        const files = await filehost.hubDriveFiles(href, inner, net);
+        return (files || []).map(function (f) { return f && f.url; }).filter(Boolean);
+      } catch (e) { return []; }
+    });
+    lists.forEach(function (list) {
+      (list || []).forEach(function (url) {
+        if (!filehost.isArchiveUrl(url) && out.indexOf(url) < 0) out.push(url);
+      });
+    });
   }
   return out;
 }
