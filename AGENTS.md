@@ -60,7 +60,9 @@ Use logic and judgment on every task. If two rules conflict, correctness wins.
   - The version's last component is a decimal counter running inside the major.minor series,
     printed with two decimals between big updates.
   - Routine (small) release: increment the hundredths digit — the series continues.
-    (e.g. 1.2.71 → 1.2.72 → … → 1.2.75).
+    (e.g. 1.2.71 → 1.2.72 → … → 1.2.75). The hundredths counter only runs up to 99:
+    after x.y.99 the next release must be a `big update` (never print a three-digit
+    hundredths component such as 1.2.100).
   - `big update`: advance the tenths digit and zero the hundredths — the series restarts
     (e.g. 1.2.75 → 1.2.8, printed with one decimal).
   - Keep `package.json` and `package-lock.json` in sync (both `"version"` fields).
