@@ -14,7 +14,7 @@ const LANGS = [
 ];
 
 // Lanes that have returned live sources; queried first to keep the request count low.
-const PRIMARY_LANES = ['miami', 'boise', 'atlanta', 'phoenix', 'portland', 'seattle', 'cancun', 'reno'];
+const PRIMARY_LANES = ['miami', 'boise', 'phoenix', 'portland', 'seattle', 'cancun', 'reno'];
 const PRIMARY_BATCH = 6;
 const MIN_PRIMARY_SOURCES = 4;
 const SEED_TTL_MS = 20000;
@@ -24,7 +24,6 @@ const FORBIDDEN_LIMIT = 3;
 // Fallback mirrors return their playlist inline; dead nodes answer 5xx.
 const AUTO_VERIFY_RE = /warmsquare\.top/i;
 
-// Shared caches are namespaced per provider by the caller.
 const seedCache = new Map();
 const seedInFlight = new Map();
 const sourceCache = new Map();

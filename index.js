@@ -20,8 +20,6 @@ const moviebox = require('./src/indstream/providers/moviebox');
 const hub4k = require('./src/indstream/providers/hub4k');
 const netmirror = require('./src/indstream/providers/netmirror');
 const vegamovies = require('./src/indstream/providers/vegamovies');
-const vidbolt = require('./src/indstream/providers/vidbolt');
-const movy = require('./src/indstream/providers/movy');
 const vidy = require('./src/indstream/providers/vidy');
 const vidlink = require('./src/indstream/providers/vidlink');
 const gdmirror = require('./src/indstream/providers/gdmirror');
@@ -38,10 +36,10 @@ const userStoreModule = require('./src/indstream/userStore');
 // identical request, so keep only a short in-flight dedupe here rather than a long TTL.
 const streamCache = streamCacheModule.createTtlCache({ ttlMs: 2000, maxEntries: 400 });
 
-const ALL_PROVIDERS = [hdhub, vidrift, moviebox, hub4k, netmirror, vegamovies, vidbolt, movy, vidy, vidlink, gdmirror, moviesdrive, allanime, hianime, animeworld, vidrock, toonix];
+const ALL_PROVIDERS = [hdhub, vidrift, moviebox, hub4k, netmirror, vegamovies, vidy, vidlink, gdmirror, moviesdrive, allanime, hianime, animeworld, vidrock, toonix];
 
 // The default install selection; only sources with live-probe evidence belong here.
-const RECOMMENDED_IDS = ['hdhub', 'vidrift', 'movy', 'vidy', 'vegamovies', 'vidrock', 'hianime', 'animeworld', 'toonix'];
+const RECOMMENDED_IDS = ['hdhub', 'vidrift', 'vegamovies', 'vidrock', 'hianime', 'animeworld', 'toonix'];
 
 const PORT = Number(process.env.PORT) || 8080;
 const HOST = process.env.HOST || '0.0.0.0';

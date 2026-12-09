@@ -4,10 +4,13 @@ const http = require('../http');
 const util = require('../util');
 const tmdb = require('../tmdb');
 
-const BASE = 'https://net79.cc';
+const BASE = 'https://net78.cc';
 const PLAY_REFERER = 'https://videodownloader.site/';
 const INDIAN_DUBS = ['Hindi', 'Tamil', 'Telugu', 'Malayalam', 'Kannada', 'Bengali', 'Punjabi', 'Gujarati', 'Marathi', 'Urdu'];
 const MIN_HEIGHT = 720;
+const MIN_STREAM_BYTES = 10 * 1024 * 1024;
+const TOKEN_TTL_MS = 10 * 60 * 1000;
+const tokenCache = {};
 
 module.exports = {
   id: 'netmirror',
@@ -36,7 +39,10 @@ module.exports = {
 
     const embedPath = type === 'tv'
       ? '/api/embed-tmdb/' + id + '?type=tv&se=' + season + '&ep=' + episode
-      : '/api/embed-tmdb/' + id + '?type=movie';
+      : '/api/embed-tmdb/' + id + '?type=movie&se=1&ep=1';
+    const watchPath = type === 'tv'
+      ? '/watch-tmdb/' + id + '?type=tv&se=' + season + '&ep=' + episode
+      : '/watch-tmdb/' + id + '?type=movie';
     const variantsPath = type === 'tv'
       ? '/api/variants-tmdb/tv/' + id + '?se=' + season + '&ep=' + episode
       : '/api/variants-tmdb/movie/' + id;
@@ -46,26 +52,41 @@ module.exports = {
     // The upstream edge sometimes serves an intercept page to unlucky callers;
     // retry each endpoint independently on fresh requests within the deadline.
     // A failed variants lookup must not silently drop dub languages.
-    const embedPromise = fetchJsonRetry(net, BASE + embedPath, reqHeaders, deadline, 2500, 4,
-      function (root) { return root.ok === true; });
     const variantsPromise = fetchJsonRetry(net, BASE + variantsPath, reqHeaders, deadline, 2500, 4,
       function (root) { return Array.isArray(root.variants); });
-    const fetched = await Promise.all([embedPromise, variantsPromise]);
+
+    let token = cachedToken(id);
+    if (!token) token = await fetchEmbedToken(net, id, watchPath, reqHeaders, deadline, false);
+
+    async function loadEmbeds(et) {
+      const etQuery = et ? '&et=' + encodeURIComponent(et) : '';
+      const defaultPromise = fetchEmbedJson(net, BASE + embedPath + etQuery, reqHeaders, deadline);
+      const dubs = dubSpecs(await variantsPromise);
+      const dubRoots = dubs.length
+        ? await Promise.all(dubs.map(function (d) {
+            const dubUrl = BASE + embedPath + '&dub=' + encodeURIComponent(d.sid) + '&dubdp=' + encodeURIComponent(d.dp) + etQuery;
+            return fetchEmbedJson(net, dubUrl, reqHeaders, deadline).catch(function () { return null; });
+          }))
+        : [];
+      const defaultRoot = await defaultPromise;
+      return {
+        defaultRoot: defaultRoot,
+        dubResults: dubRoots.map(function (root, i) { return streamsOf(root, dubs[i].label); }),
+        needToken: isNeedToken(defaultRoot) || dubRoots.some(isNeedToken),
+      };
+    }
+
+    let loaded = await loadEmbeds(token);
+    if (loaded.needToken && Date.now() < deadline - 800) {
+      const fresh = await fetchEmbedToken(net, id, watchPath, reqHeaders, deadline, true);
+      if (fresh && fresh !== token) loaded = await loadEmbeds(fresh);
+    }
 
     const out = [];
     const seen = {};
-    const defaultRoot = fetched[0];
+    const defaultRoot = loaded.defaultRoot;
     const captions = captionsOf(defaultRoot);
-
-    const dubs = dubSpecs(fetched[1]);
-    const dubResults = dubs.length
-      ? await Promise.all(dubs.map(function (d) {
-          const dubUrl = BASE + embedPath + '&dub=' + encodeURIComponent(d.sid) + '&dubdp=' + encodeURIComponent(d.dp);
-          return fetchJsonRetry(net, dubUrl, reqHeaders, deadline, 4000, 2, function (root) { return root.ok === true; })
-            .then(function (root) { return streamsOf(root, d.label); })
-            .catch(function () { return []; });
-        }))
-      : [];
+    const dubResults = loaded.dubResults;
 
     const groups = [streamsOf(defaultRoot, '')].concat(dubResults);
     groups.forEach(function (items) {
@@ -119,6 +140,75 @@ async function fetchJsonRetry(net, url, reqHeaders, deadline, timeoutMs, attempt
   return null;
 }
 
+// The watch page carries a short-lived embed token the embed endpoint requires.
+function embedToken(html) {
+  const match = String(html || '').match(/data-et=["']([^"']+)["']/);
+  if (!match) return '';
+  return match[1].replace(/&amp;/g, '&').trim();
+}
+
+function cachedToken(id) {
+  const hit = tokenCache[id];
+  if (!hit) return '';
+  if (Date.now() - hit.at >= TOKEN_TTL_MS) {
+    delete tokenCache[id];
+    return '';
+  }
+  return hit.et;
+}
+
+function clearTokenCache() {
+  Object.keys(tokenCache).forEach(function (key) { delete tokenCache[key]; });
+}
+
+async function fetchEmbedToken(net, id, watchPath, reqHeaders, deadline, force) {
+  if (!force) {
+    const hit = cachedToken(id);
+    if (hit) return hit;
+  }
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (Date.now() >= deadline) break;
+    let et = '';
+    try {
+      et = embedToken(await net.getText(BASE + watchPath, { timeoutMs: 4000, headers: reqHeaders, deadline: deadline }));
+    } catch (error) {
+      et = '';
+    }
+    if (et) {
+      tokenCache[id] = { et: et, at: Date.now() };
+      return et;
+    }
+    if (Date.now() >= deadline - 300) break;
+    if (attempt < 1) await util.sleep(120 + Math.floor(Math.random() * 260));
+  }
+  return '';
+}
+
+function isNeedToken(root) {
+  return !!(root && root.needToken === true);
+}
+
+// One retry on flaky replies; a needToken reply returns at once so the caller can refresh the token.
+async function fetchEmbedJson(net, url, reqHeaders, deadline) {
+  let last = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (Date.now() >= deadline) break;
+    let json = null;
+    try {
+      json = parseJson(await net.getText(url, { timeoutMs: 9000, headers: reqHeaders, deadline: deadline }));
+    } catch (error) {
+      json = null;
+    }
+    if (json) {
+      last = json;
+      if (json.ok === true || json.needToken === true) return json;
+    }
+    if (Date.now() >= deadline - 300) break;
+    if (attempt < 1) await util.sleep(120 + Math.floor(Math.random() * 260));
+  }
+  return last;
+}
+
 function sizeLabel(bytes) {
   const n = Number(bytes);
   if (!Number.isFinite(n) || n <= 0) return '';
@@ -136,6 +226,9 @@ function streamsOf(root, label) {
     if (url.indexOf('http') !== 0) return;
     const height = Number(o.resolution) || 0;
     if (height > 0 && height < MIN_HEIGHT) return;
+    // Declared sizes far below this are preview clips, not the title.
+    const bytes = Number(o.size) || 0;
+    if (bytes > 0 && bytes < MIN_STREAM_BYTES) return;
     out.push({
       provider: 'NetMirror',
       url: url,
@@ -150,7 +243,10 @@ function streamsOf(root, label) {
   if (!out.length) {
     const mp4 = String(root.mp4 || '');
     const mp4Height = Number(root.resolution) || 0;
-    if (mp4.indexOf('http') === 0 && !(mp4Height > 0 && mp4Height < MIN_HEIGHT)) {
+    const alreadyListed = arr.some(function (o) {
+      return o && String(o.url || '').split('?')[0] === mp4.split('?')[0];
+    });
+    if (!alreadyListed && mp4.indexOf('http') === 0 && !(mp4Height > 0 && mp4Height < MIN_HEIGHT)) {
       const height = mp4Height;
       out.push({
         provider: 'NetMirror',
@@ -231,4 +327,6 @@ module.exports._test = {
   dubLabel: dubLabel,
   dubSpecs: dubSpecs,
   sizeLabel: sizeLabel,
+  embedToken: embedToken,
+  clearTokenCache: clearTokenCache,
 };

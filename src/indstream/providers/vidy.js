@@ -9,9 +9,8 @@ module.exports = wecollege.createProvider({
   raceTimeoutMs: 15000,
   referer: 'https://www.vidy.st/',
   lanes: [
-    'miami', 'boise', 'vegas', 'reno', 'oakland', 'seattle', 'phoenix', 'atlanta',
-    'portland', 'austin', 'dallas', 'tampa', 'orlando', 'munich', 'berlin', 'paris',
-    'delhi', 'cancun',
+    'miami', 'boise', 'vegas', 'reno', 'oakland', 'seattle', 'phoenix',
+    'portland', 'austin', 'munich', 'berlin', 'paris', 'delhi', 'cancun',
   ],
   toggle: {
     key: 'sourceVidy',

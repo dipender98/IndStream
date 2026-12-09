@@ -22,9 +22,7 @@ const moviebox = require('../src/indstream/providers/moviebox');
 const hub4k = require('../src/indstream/providers/hub4k');
 const netmirror = require('../src/indstream/providers/netmirror');
 const vegamovies = require('../src/indstream/providers/vegamovies');
-const vidbolt = require('../src/indstream/providers/vidbolt');
 const wecollege = require('../src/indstream/providers/wecollege');
-const movy = require('../src/indstream/providers/movy');
 const vidy = require('../src/indstream/providers/vidy');
 const vidlink = require('../src/indstream/providers/vidlink');
 const gdmirror = require('../src/indstream/providers/gdmirror');
@@ -929,7 +927,7 @@ test('captionsOf resolves relative urls against the base', function () {
   const root = { captions: [{ lang: 'en', name: 'English', url: '/api/proxy/video?url=enc' }] };
   const out = netmirror._test.captionsOf(root);
   assert.strictEqual(out.length, 1);
-  assert.strictEqual(out[0].url, 'https://net79.cc/api/proxy/video?url=enc');
+  assert.strictEqual(out[0].url, 'https://net78.cc/api/proxy/video?url=enc');
   assert.strictEqual(out[0].lang, 'en');
 });
 test('dubLabel maps dub suffixes to canonical languages', function () {
@@ -953,19 +951,33 @@ test('streamsOf does not emit below-720p mp4 fallback', function () {
   const root = { ok: true, streams: [{ url: 'https://cdn.example.com/low.mp4', resolution: 480 }], mp4: 'https://cdn.example.com/low.mp4', resolution: 480 };
   assert.strictEqual(netmirror._test.streamsOf(root, '').length, 0);
 });
+test('streamsOf drops tiny declared-size preview clips and never relabels them via fallback', function () {
+  const preview = { ok: true, streams: [{ url: 'https://cdn.example.com/preview.mp4', resolution: 1080, size: 824720 }], mp4: 'https://cdn.example.com/preview.mp4', resolution: 1080 };
+  assert.strictEqual(netmirror._test.streamsOf(preview, '').length, 0);
+  const relabelled = { ok: true, streams: [{ url: 'https://cdn.example.com/low.mp4', resolution: 480, size: 900000000 }], mp4: 'https://cdn.example.com/low.mp4?sign=x', resolution: 1080 };
+  assert.strictEqual(netmirror._test.streamsOf(relabelled, '').length, 0);
+  const real = { ok: true, streams: [{ url: 'https://cdn.example.com/real.mp4', resolution: 720, size: 500000000 }] };
+  assert.strictEqual(netmirror._test.streamsOf(real, '').length, 1);
+});
 test('dubSpecs accepts a parsed variants object', function () {
   const out = netmirror._test.dubSpecs({ variants: [{ dubSubjectId: '2', language: 'Hindi dub', isOriginal: false, detailPath: 'd' }] });
   assert.deepStrictEqual(out, [{ sid: '2', dp: 'd', label: 'Hindi' }]);
 });
 test('resolve retries variants-tmdb independently so dubs are not lost on intercept pages', async function () {
+  netmirror._test.clearTokenCache();
   let variantCalls = 0;
+  const embedUrls = [];
   const fakeNet = {
     getText: async function (url) {
+      if (url.indexOf('/watch-tmdb/') >= 0) {
+        return '<div id="player-config" data-et="tok123"></div>';
+      }
       if (url.indexOf('/api/variants-tmdb/') >= 0) {
         variantCalls += 1;
         if (variantCalls === 1) return '<html><iframe src="https://x/court-orders"></iframe></html>';
         return JSON.stringify({ ok: true, variants: [{ dubSubjectId: 'hi1', language: 'Hindi dub', isOriginal: false, detailPath: 'd-hi' }] });
       }
+      embedUrls.push(url);
       if (url.indexOf('&dub=') >= 0) {
         return JSON.stringify({ ok: true, streams: [{ url: 'https://cdn.example.com/hi.mp4', resolution: 1080 }] });
       }
@@ -980,6 +992,48 @@ test('resolve retries variants-tmdb independently so dubs are not lost on interc
   assert.ok(hindi, 'Hindi dub stream must survive a flaky variants response');
   assert.ok(variantCalls >= 2, 'variants-tmdb must be retried');
   assert.strictEqual(hindi.url, 'https://cdn.example.com/hi.mp4');
+  assert.ok(embedUrls.length >= 2, 'default and dub embeds must both run');
+  assert.ok(embedUrls.every(function (u) { return u.indexOf('&et=tok123') >= 0; }), 'every embed must carry the watch-page token');
+});
+test('embedToken reads the token from the watch page config', function () {
+  assert.strictEqual(netmirror._test.embedToken('<div data-tmdbid="1" data-et="abc.def-1"></div>'), 'abc.def-1');
+  assert.strictEqual(netmirror._test.embedToken('<div data-tmdbid="1"></div>'), '');
+  assert.strictEqual(netmirror._test.embedToken(''), '');
+  assert.strictEqual(netmirror._test.embedToken(null), '');
+});
+test('resolve refreshes the token once when embeds answer needToken', async function () {
+  netmirror._test.clearTokenCache();
+  let watchCalls = 0;
+  const embedUrls = [];
+  const fakeNet = {
+    getText: async function (url) {
+      if (url.indexOf('/watch-tmdb/') >= 0) {
+        watchCalls += 1;
+        return '<div id="player-config" data-et="tok' + watchCalls + '"></div>';
+      }
+      if (url.indexOf('/api/variants-tmdb/') >= 0) {
+        return JSON.stringify({ ok: true, variants: [] });
+      }
+      embedUrls.push(url);
+      if (url.indexOf('&et=tok1') >= 0) {
+        return JSON.stringify({ ok: false, mode: 'none', noSource: true, needToken: true });
+      }
+      return JSON.stringify({ ok: true, streams: [{ url: 'https://cdn.example.com/a.mp4', resolution: 1080 }] });
+    },
+  };
+  const ctx = {
+    http: fakeNet, type: 'movie', tmdbId: '424242', season: 0, episode: 0,
+    log: function () {}, timeoutMs: 10000, deadline: Date.now() + 10000,
+  };
+  const out = await netmirror.resolve(ctx);
+  assert.strictEqual(out.length, 1, 'streams must survive a stale token refresh');
+  assert.strictEqual(out[0].url, 'https://cdn.example.com/a.mp4');
+  assert.ok(watchCalls >= 2, 'watch page must be refetched for a fresh token');
+  assert.ok(embedUrls.some(function (u) { return u.indexOf('&et=tok2') >= 0; }), 'retry must use the fresh token');
+  const watchCallsAfterFirst = watchCalls;
+  const again = await netmirror.resolve(Object.assign({}, ctx, { deadline: Date.now() + 10000 }));
+  assert.strictEqual(again.length, 1);
+  assert.strictEqual(watchCalls, watchCallsAfterFirst, 'a still-valid cached token must skip the watch fetch');
 });
 test('dubSpecs prefers indian dubs, dedupes and emits every dub', function () {
   const variants = JSON.stringify({ variants: [
@@ -1037,35 +1091,6 @@ test('isGateway keeps every link after another gateway', function () {
   assert.strictEqual(vegamovies._test.isGateway('https://example.com/file'), false);
 });
 
-section('vidbolt');
-test('buildUrl uses tmdb ids and optional server lane', function () {
-  const movie = vidbolt._test.buildUrl('movie', '27205', 0, 0, '');
-  assert.ok(movie.indexOf('type=movie') >= 0 && movie.indexOf('id=27205') >= 0);
-  const tv = vidbolt._test.buildUrl('tv', '1399', 3, 7, 'orion');
-  assert.ok(tv.indexOf('type=tv') >= 0 && tv.indexOf('season=3') >= 0);
-  assert.ok(tv.indexOf('episode=7') >= 0 && tv.indexOf('only=orion') >= 0);
-});
-test('vidboltSources parses streams and ignores junk', function () {
-  const json = JSON.stringify({ stream: { sources: [
-    { url: 'https://cdn.example.com/index.m3u8', kind: 'hls', quality: '1080p', language: 'Hindi' },
-    { url: 'ftp://bad', kind: 'hls', quality: '720p' },
-  ] } });
-  const out = vidbolt._test.vidboltSources(json);
-  assert.strictEqual(out.length, 1);
-  assert.strictEqual(out[0].language, 'Hindi');
-  assert.strictEqual(vidbolt._test.vidboltSources('not json').length, 0);
-});
-test('toStream keeps declared audio names and reads manifest height', function () {
-  const master = '#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="Hindi"\n' +
-    '#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=1280x720,AUDIO="a"\n720.m3u8';
-  const stream = vidbolt._test.toStream({
-    url: 'https://cdn.example.com/master.m3u8', kind: 'hls', quality: '', language: '', master: master,
-  });
-  assert.strictEqual(stream.type, 'hls');
-  assert.strictEqual(stream.height, 720);
-  assert.strictEqual(stream.language, 'Hindi');
-});
-
 section('wecollege');
 test('doubleEncode encodes title twice', function () {
   assert.strictEqual(wecollege.doubleEncode('A B'), 'A%2520B');
@@ -1094,11 +1119,13 @@ test('buildQuery carries seed and encoding marker', function () {
   assert.ok(query.indexOf('enc=2') >= 0);
   assert.ok(query.indexOf('seed=abc') >= 0);
 });
-test('movy and vidy use distinct upstream lanes', function () {
-  assert.notStrictEqual(movy.id, vidy.id);
-  assert.ok(movy._test.lanes.indexOf('denver') >= 0);
+test('vidy keeps only live upstream lanes', function () {
+  assert.ok(vidy._test.lanes.indexOf('miami') >= 0);
   assert.ok(vidy._test.lanes.indexOf('vegas') >= 0);
   assert.ok(vidy._test.referer.indexOf('vidy') >= 0);
+  ['atlanta', 'dallas', 'tampa', 'orlando', 'denver'].forEach(function (lane) {
+    assert.strictEqual(vidy._test.lanes.indexOf(lane), -1, lane + ' must not be queried');
+  });
 });
 test('dedupeSources collapses duplicate edge paths', function () {
   const out = wecollege.dedupeSources([
@@ -1578,7 +1605,7 @@ test('registry contract', function () {
   const ids = {};
   assert.deepStrictEqual(
     providers.PROVIDERS.map(function (provider) { return provider.id; }),
-    ['hdhub', 'vidrift', 'moviebox', 'hub4k', 'netmirror', 'vegamovies', 'vidbolt', 'movy', 'vidy', 'vidlink', 'gdmirror', 'moviesdrive', 'allanime', 'hianime', 'animeworld', 'vidrock', 'toonix']
+    ['hdhub', 'vidrift', 'moviebox', 'hub4k', 'netmirror', 'vegamovies', 'vidy', 'vidlink', 'gdmirror', 'moviesdrive', 'allanime', 'hianime', 'animeworld', 'vidrock', 'toonix']
   );
   providers.PROVIDERS.forEach(function (provider) {
     assert.ok(provider.id, 'missing id');
@@ -1923,6 +1950,7 @@ test('recommended sources stay in sync across server and UI', function () {
   assert.deepStrictEqual(serverList, uiList);
   assert.strictEqual(serverList.indexOf('netmirror'), -1, 'down source must not be recommended');
   assert.strictEqual(serverList.indexOf('allanime'), -1, 'challenged source must not be recommended');
+  assert.strictEqual(serverList.indexOf('vidy'), -1, 'source blocked from the Fly machine must not be recommended');
   assert.ok(/p:\s*RECOMMENDED_IDS\.slice\(\)/.test(server), 'server defaults to the recommended set');
   assert.ok(/p:\s*RECOMMENDED_IDS\.slice\(\)/.test(ui), 'UI defaults to the recommended set');
 });
