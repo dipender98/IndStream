@@ -196,12 +196,18 @@ async function extract(net, html, title, deadline) {
   if (legacy && legacy[1] && legacy[1].indexOf('http') === 0) add(legacy[1], '', 0);
 
   const servers = extractServers(flight);
+  const hydraxLinks = await http.parallelMap(servers, 3, function (server) {
+    const src = String((server && server.src) || '').trim();
+    if (src.indexOf('/api/hydrax/') < 0) return null;
+    if (deadline && Date.now() > deadline) return null;
+    return resolveHydrax(net, src, deadline);
+  });
   for (let i = 0; i < servers.length; i += 1) {
     const server = servers[i] || {};
     const key = String(server.key || '');
     const src = String(server.src || '').trim();
     if (src.indexOf('/api/hydrax/') >= 0) {
-      const links = await resolveHydrax(net, src, deadline);
+      const links = hydraxLinks[i] || [];
       for (let j = 0; j < links.length; j += 1) {
         const link = links[j];
         const playable = link.url.indexOf('&filename=') >= 0 ? link.url : (link.url + '&filename=video.mp4');

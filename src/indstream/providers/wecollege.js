@@ -321,7 +321,7 @@ function createProvider(options) {
           const query = buildQuery(queryParams, seed);
 
           const runLanes = function (batch) {
-            return http.parallelMap(batch, batch.length, async function (lane) {
+            return http.parallelMap(batch, 6, async function (lane) {
               if (Date.now() >= deadline || blocked(throttle)) return [];
               const cipherRes = await apiRequest(
                 net,

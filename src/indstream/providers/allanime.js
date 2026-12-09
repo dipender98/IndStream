@@ -262,15 +262,17 @@ async function embedStreams(net, showId, episode, options) {
   const sources = parseSourceUrls(ep && ep.sourceUrls);
   sources.sort(function (a, b) { return b.priority - a.priority; });
   const out = [];
-  for (let i = 0; i < sources.length; i += 1) {
-    const path = decodeSourceUrl(sources[i].sourceUrl);
-    if (!path) continue;
+  const lists = await http.parallelMap(sources, 3, async function (source) {
+    if (options && options.deadline && Date.now() >= options.deadline) return [];
+    const path = decodeSourceUrl(source.sourceUrl);
+    if (!path) return [];
     const url = /^https?:\/\//i.test(path) ? path : util.resolveUrl(SITE + '/', path);
     const providerJson = await net.getJson(url, options);
-    providerStreams(providerJson, sources[i].sourceName).forEach(function (stream) {
-      out.push(stream);
-    });
-  }
+    return providerStreams(providerJson, source.sourceName);
+  });
+  lists.forEach(function (list) {
+    (list || []).forEach(function (stream) { out.push(stream); });
+  });
   return out;
 }
 

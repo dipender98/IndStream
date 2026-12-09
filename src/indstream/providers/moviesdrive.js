@@ -59,14 +59,18 @@ module.exports = {
 
     const out = [];
     const seen = {};
-    for (let i = 0; i < ranked.length; i += 1) {
-      if (Date.now() > deadline) break;
-      const card = ranked[i];
-      const post = await net.getText(card.url, {
+    const posts = await http.parallelMap(ranked, 3, function (card) {
+      if (Date.now() > deadline) return '';
+      return net.getText(card.url, {
         timeoutMs: 8000,
         deadline: deadline,
         headers: { Referer: search.base + '/', 'User-Agent': http.DEFAULT_UA },
       });
+    });
+    for (let i = 0; i < ranked.length; i += 1) {
+      if (Date.now() > deadline) break;
+      const card = ranked[i];
+      const post = posts[i] || '';
       if (!post) continue;
       const postTitle = pageTitle(post) || card.title;
       const groups = postGroups(post)
@@ -95,20 +99,22 @@ module.exports = {
         }).then(function (text) { return { group: group, text: text }; });
       }));
 
-      for (let p = 0; p < pages.length; p += 1) {
-        if (Date.now() > deadline) break;
-        const page = pages[p];
-        if (!page.text) continue;
-        const items = archiveItems(page.text, type, season, episode);
-        for (let j = 0; j < items.length; j += 1) {
-          if (Date.now() > deadline) break;
-          const item = items[j];
-          const files = await resolveLinks(net, item.links, page.group.archive, deadline);
-          for (let f = 0; f < files.length; f += 1) {
-            emit(out, seen, files[f], item, page.group, postTitle, card.url);
-          }
-        }
-      }
+      const flat = [];
+      pages.forEach(function (page) {
+        if (!page.text) return;
+        archiveItems(page.text, type, season, episode).forEach(function (item) {
+          flat.push({ item: item, group: page.group });
+        });
+      });
+      const fileLists = await http.parallelMap(flat, 3, function (entry) {
+        if (Date.now() > deadline) return [];
+        return resolveLinks(net, entry.item.links, entry.group.archive, deadline);
+      });
+      flat.forEach(function (entry, index) {
+        (fileLists[index] || []).forEach(function (file) {
+          emit(out, seen, file, entry.item, entry.group, postTitle, card.url);
+        });
+      });
       if (out.length >= 6) break;
     }
     return out;
@@ -130,19 +136,17 @@ async function searchSite(net, title, deadline) {
     return { base: util.originOf(res.url) || base, cards: cards };
   };
 
-  if (healedBase && Date.now() - healedAt < HEAL_TTL_MS) {
-    const cached = await probe(healedBase);
-    if (cached) return cached;
-  }
-  for (let i = 0; i < SEEDS.length; i += 1) {
-    const hit = await probe(SEEDS[i]);
-    if (hit) {
-      healedBase = hit.base;
-      healedAt = Date.now();
-      return hit;
-    }
-  }
-  return null;
+  const candidates = [];
+  if (healedBase && Date.now() - healedAt < HEAL_TTL_MS) candidates.push(healedBase);
+  SEEDS.forEach(function (seed) {
+    if (candidates.indexOf(seed) < 0) candidates.push(seed);
+  });
+  const jobs = candidates.map(function (base) { return probe(base); });
+  const hit = await http.firstSuccess(jobs, function (value) { return !!value; });
+  if (!hit) return null;
+  healedBase = hit.base;
+  healedAt = Date.now();
+  return hit;
 }
 
 function searchCards(text) {

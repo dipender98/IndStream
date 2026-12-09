@@ -25,7 +25,7 @@ const FASTDL_RE = /https?:\/\/fastdl\.[a-z]{2,10}\/embed(?:\.php)?\?download=[A-
 const VCLOUD_RE = /https?:\/\/vcloud\.[a-z]{2,10}\/[A-Za-z0-9_\-]{6,}/gi;
 // Non-global copy for one-off tests: a global regex keeps lastIndex between calls.
 const GATEWAY_RE = /^https?:\/\/(?:nexdrive\.[a-z]{2,10}\/genxfm|fastdl\.[a-z]{2,10}\/embed(?:\.php)?\?download=|vcloud\.[a-z]{2,10}\/[A-Za-z0-9_\-]{6,})/i;
-const GATEWAY_LIMIT = 4;
+const GATEWAY_LIMIT = 8;
 const DIRECT_RE = /https?:\/\/video-downloads\.googleusercontent\.com\/[^"'\s<>]+/;
 const R2_RE = /https?:\/\/[^"'\s<>]*r2\.cloudflarestorage\.com\/[^"'\s<>]*/gi;
 const REURL_RE = /dl\.php\?link=(https?:\/\/[^"'\s<>&]+)/;
@@ -77,19 +77,30 @@ module.exports = {
     const hits = parseSearchHits(json, base);
     if (!hits.length) return [];
 
-    const ranked = rankSearch(hits, title, meta && meta.year, type);
+    let ranked = rankSearch(hits, title, meta && meta.year, type);
+    if (!ranked.length && Date.now() <= deadline) {
+      const page2 = await net.getJson(base + '/ts-search.php?q=' + encTitle + '&page=2', {
+        timeoutMs: 12000,
+        headers: { Referer: base + '/', 'User-Agent': http.DEFAULT_UA, Accept: 'application/json' },
+      });
+      ranked = rankSearch(parseSearchHits(page2, base), title, meta && meta.year, type);
+    }
     if (!ranked.length) return [];
 
     const out = [];
     const seen = {};
     const linksPageCache = {};
-    for (let i = 0; i < ranked.length; i += 1) {
-      if (Date.now() > deadline) break;
-      const postUrl = ranked[i].url;
-      const post = await net.getText(postUrl, {
+    const posts = await http.parallelMap(ranked, 3, function (hit) {
+      if (Date.now() > deadline) return '';
+      return net.getText(hit.url, {
         timeoutMs: 15000,
         headers: { Referer: base + '/', 'User-Agent': http.DEFAULT_UA },
       });
+    });
+    for (let i = 0; i < ranked.length; i += 1) {
+      if (Date.now() > deadline) break;
+      const postUrl = ranked[i].url;
+      const post = posts[i] || '';
       if (!post) continue;
       const postTitle = ((post.match(OG_TITLE_RE) || post.match(HTML_TITLE_RE) || [])[1] || ranked[i].title).trim();
       const groups = extractDownloadGroups(post)
@@ -144,22 +155,27 @@ module.exports = {
 
 async function resolveBase(net, deadline) {
   if (healedBase && Date.now() - healedAt < HEAL_TTL_MS) return healedBase;
-  for (let i = 0; i < SEEDS.length; i += 1) {
-    if (Date.now() > deadline) break;
-    const seed = SEEDS[i];
-    try {
-      const probe = await net.getJson(seed + PROROBE, {
-        timeoutMs: 12000,
-        headers: { Referer: seed + '/', 'User-Agent': http.DEFAULT_UA, Accept: 'application/json' },
-      });
-      if (probe && (typeof probe.found === 'number' || Array.isArray(probe.hits))) {
-        healedBase = seed;
-        healedAt = Date.now();
-        return seed;
-      }
-    } catch (e) { /* next seed */ }
-  }
-  return '';
+  if (Date.now() > deadline) return '';
+  const budget = deadline - Date.now();
+  const timeoutMs = Number.isFinite(budget) ? Math.max(600, Math.min(12000, budget)) : 12000;
+  const jobs = SEEDS.map(function (seed) {
+    return Promise.resolve()
+      .then(function () {
+        return net.getJson(seed + PROROBE, {
+          timeoutMs: timeoutMs,
+          headers: { Referer: seed + '/', 'User-Agent': http.DEFAULT_UA, Accept: 'application/json' },
+        });
+      })
+      .then(function (probe) { return { seed: seed, probe: probe }; }, function () { return null; });
+  });
+  const hit = await http.firstSuccess(jobs, function (value) {
+    return !!(value && value.probe &&
+      (typeof value.probe.found === 'number' || Array.isArray(value.probe.hits)));
+  });
+  if (!hit) return '';
+  healedBase = hit.seed;
+  healedAt = Date.now();
+  return healedBase;
 }
 
 function parseSearchHits(json, base) {
@@ -255,7 +271,7 @@ async function resolveGateway(net, gatewayUrl, referer, deadline) {
   (body.match(VCLOUD_RE) || []).forEach(function (url) {
     jobs.push(function () { return resolveVcloud(net, url, gatewayUrl); });
   });
-  const lists = await http.parallelMap(jobs, 4, function (job) {
+  const lists = await http.parallelMap(jobs, GATEWAY_LIMIT, function (job) {
     return Date.now() > deadline ? [] : job();
   });
   const out = [];

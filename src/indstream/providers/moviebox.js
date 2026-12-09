@@ -52,6 +52,7 @@ let tokenAt = 0;
 let lastPlayAt = 0;
 let mobileToken = '';
 let mobileTokenAt = 0;
+let mobileBearerInFlight = null;
 let mobileHost = '';
 
 const SEASON_RE = /\s+S(\d+)(?:\s*[-–—]\s*S?(\d+))?\s*$/i;
@@ -121,33 +122,32 @@ module.exports = {
     if ((!items || !items.length) && !mobileItems.length) return [];
 
     let subjects = combinedSubjects(items, mobileItems, titles, type);
-    if (!subjects.length && originalTitle && titles.length > 1 && Date.now() < deadline - 2500) {
-      const altSearched = await Promise.allSettled([
-        baseHeaders ? searchItems(baseHeaders, originalTitle, subjectType, ctx) : Promise.resolve(null),
-        type === 'movie' ? searchMobile(ctx, originalTitle) : Promise.resolve([]),
-      ]);
-      if (altSearched[0].status === 'fulfilled' && Array.isArray(altSearched[0].value) && altSearched[0].value.length) {
-        items = (items || []).concat(altSearched[0].value);
-      }
-      if (altSearched[1].status === 'fulfilled' && Array.isArray(altSearched[1].value) && altSearched[1].value.length) {
-        mobileItems = mobileItems.concat(altSearched[1].value);
-      }
-      subjects = combinedSubjects(items, mobileItems, titles, type);
-    }
     if (!subjects.length && Date.now() < deadline - 2500) {
+      const altTitles = [];
+      if (originalTitle && titles.length > 1) altTitles.push(originalTitle);
       const simple = String(title || '').replace(/^(?:the|a|an)\s+/i, '').trim();
-      if (simple && simple.toLowerCase() !== String(title || '').toLowerCase()) {
-        const altSearched = await Promise.allSettled([
-          baseHeaders ? searchItems(baseHeaders, simple, subjectType, ctx) : Promise.resolve(null),
-          type === 'movie' ? searchMobile(ctx, simple) : Promise.resolve([]),
-        ]);
-        if (altSearched[0].status === 'fulfilled' && Array.isArray(altSearched[0].value) && altSearched[0].value.length) {
-          items = (items || []).concat(altSearched[0].value);
-        }
-        if (altSearched[1].status === 'fulfilled' && Array.isArray(altSearched[1].value) && altSearched[1].value.length) {
-          mobileItems = mobileItems.concat(altSearched[1].value);
-        }
-        subjects = combinedSubjects(items, mobileItems, titles.concat([simple]), type);
+      if (simple && simple.toLowerCase() !== String(title || '').toLowerCase() &&
+          altTitles.every(function (value) { return value.toLowerCase() !== simple.toLowerCase(); })) {
+        altTitles.push(simple);
+      }
+      if (altTitles.length) {
+        const altJobs = [];
+        altTitles.forEach(function (altTitle) {
+          altJobs.push(baseHeaders ? searchItems(baseHeaders, altTitle, subjectType, ctx) : Promise.resolve(null));
+          altJobs.push(type === 'movie' ? searchMobile(ctx, altTitle) : Promise.resolve([]));
+        });
+        const altSearched = await Promise.allSettled(altJobs);
+        altTitles.forEach(function (altTitle, index) {
+          const webHit = altSearched[index * 2];
+          const mobileHit = altSearched[index * 2 + 1];
+          if (webHit && webHit.status === 'fulfilled' && Array.isArray(webHit.value) && webHit.value.length) {
+            items = (items || []).concat(webHit.value);
+          }
+          if (mobileHit && mobileHit.status === 'fulfilled' && Array.isArray(mobileHit.value) && mobileHit.value.length) {
+            mobileItems = mobileItems.concat(mobileHit.value);
+          }
+        });
+        subjects = combinedSubjects(items, mobileItems, titles.concat(altTitles), type);
       }
     }
     if (!subjects.length) {
@@ -366,8 +366,18 @@ async function mobileRequest(ctx, path, options) {
 
 async function fetchMobileBearer(ctx) {
   if (mobileToken && Date.now() - mobileTokenAt < MOBILE_TOKEN_TTL_MS) return mobileToken;
-  await mobileRequest(ctx, '/wefeed-mobile-bff/tab-operating?page=1&tabId=0&version=', { bootstrap: true });
-  return mobileToken || null;
+  if (mobileBearerInFlight) return mobileBearerInFlight;
+  mobileBearerInFlight = (async function () {
+    await mobileRequest(ctx, '/wefeed-mobile-bff/tab-operating?page=1&tabId=0&version=', { bootstrap: true });
+    return mobileToken || null;
+  })().then(function (value) {
+    mobileBearerInFlight = null;
+    return value;
+  }, function () {
+    mobileBearerInFlight = null;
+    return null;
+  });
+  return mobileBearerInFlight;
 }
 
 async function searchMobile(ctx, keyword) {
@@ -687,23 +697,26 @@ async function webSubjectStreams(ref, baseHeaders, type, seasonKey, episodeKey, 
     });
   };
 
-  const downloadJson = await net.getJson(BASE + '/wefeed-h5api-bff/subject/download?' + params, {
-    timeoutMs: 8000,
-    headers: reqHeaders,
-  });
-  const download = unwrapData(downloadJson);
+  const settled = await Promise.allSettled([
+    net.getJson(BASE + '/wefeed-h5api-bff/subject/download?' + params, {
+      timeoutMs: 8000,
+      headers: reqHeaders,
+    }),
+    (async function () {
+      if (ctx.deadline && Date.now() >= ctx.deadline) return null;
+      await util.sleep(Math.max(0, 200 - (Date.now() - lastPlayAt)));
+      if (ctx.deadline && Date.now() >= ctx.deadline) return null;
+      lastPlayAt = Date.now();
+      return net.getJson(BASE + '/wefeed-h5api-bff/subject/play?' + params, {
+        timeoutMs: 8000,
+        headers: reqHeaders,
+      });
+    })(),
+  ]);
+  const download = unwrapData(settled[0].status === 'fulfilled' ? settled[0].value : null);
+  const play = unwrapData(settled[1].status === 'fulfilled' ? settled[1].value : null);
   subtitles = subtitlesOf(download.captions);
   add(download.downloads, false);
-
-  if (ctx.deadline && Date.now() >= ctx.deadline) return out;
-  await util.sleep(Math.max(0, 200 - (Date.now() - lastPlayAt)));
-  if (ctx.deadline && Date.now() >= ctx.deadline) return out;
-  lastPlayAt = Date.now();
-  const playJson = await net.getJson(BASE + '/wefeed-h5api-bff/subject/play?' + params, {
-    timeoutMs: 8000,
-    headers: reqHeaders,
-  });
-  const play = unwrapData(playJson);
   if (!subtitles.length) subtitles = subtitlesOf(play.captions);
   add(play.streams, false);
   const hls = (Array.isArray(play.hls) ? play.hls : []).map(function (entry) {

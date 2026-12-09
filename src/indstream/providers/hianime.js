@@ -58,15 +58,13 @@ module.exports = {
     if (!servers.length || !alive()) return [];
 
     const out = [];
-    const limit = Math.min(servers.length, 2);
-    for (let i = 0; i < limit && alive(300); i += 1) {
-      const streams = await resolveEmbed(net, servers[i], opts(3500));
-      streams.forEach(function (stream) {
-        out.push(stream);
-      });
-      // A 1080p source is the best this catalogue offers; further embeds only add duplicates.
-      if (out.some(function (stream) { return (stream.height || 0) >= 1080; })) break;
-    }
+    const lists = await http.parallelMap(servers.slice(0, 2), 2, function (server) {
+      if (!alive(300)) return [];
+      return resolveEmbed(net, server, opts(3500));
+    });
+    lists.forEach(function (list) {
+      (list || []).forEach(function (stream) { out.push(stream); });
+    });
 
     const seen = {};
     const unique = out.filter(function (stream) {
@@ -275,26 +273,28 @@ async function resolveEmbed(net, server, options) {
   if (info) return masterStreams(net, info.src, headers, options, info.subtitles);
 
   const urls = extractMediaUrls(page, embed);
-  const out = [];
-  for (let i = 0; i < urls.length; i += 1) {
-    if (/\.m3u8(?:[?#]|$)/i.test(urls[i])) {
-      Array.prototype.push.apply(out, await masterStreams(net, urls[i], headers, options, []));
-    } else {
-      out.push({
-        provider: module.exports.name,
-        url: urls[i],
-        type: 'mp4',
-        quality: '',
-        height: 0,
-        language: '',
-        size: '',
-        title: '',
-        releaseText: '',
-        headers: headers,
-      });
+  const lists = await http.parallelMap(urls, 3, async function (url) {
+    if (/\.m3u8(?:[?#]|$)/i.test(url)) {
+      if (options.deadline && Date.now() >= options.deadline) return [];
+      return masterStreams(net, url, headers, options, []);
     }
-    if (options.deadline && Date.now() >= options.deadline) break;
-  }
+    return [{
+      provider: module.exports.name,
+      url: url,
+      type: 'mp4',
+      quality: '',
+      height: 0,
+      language: '',
+      size: '',
+      title: '',
+      releaseText: '',
+      headers: headers,
+    }];
+  });
+  const out = [];
+  lists.forEach(function (list) {
+    (list || []).forEach(function (stream) { out.push(stream); });
+  });
   return out;
 }
 

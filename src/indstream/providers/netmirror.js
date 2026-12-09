@@ -63,10 +63,10 @@ module.exports = {
       const defaultPromise = fetchEmbedJson(net, BASE + embedPath + etQuery, reqHeaders, deadline);
       const dubs = dubSpecs(await variantsPromise);
       const dubRoots = dubs.length
-        ? await Promise.all(dubs.map(function (d) {
+        ? await http.parallelMap(dubs, 4, function (d) {
             const dubUrl = BASE + embedPath + '&dub=' + encodeURIComponent(d.sid) + '&dubdp=' + encodeURIComponent(d.dp) + etQuery;
             return fetchEmbedJson(net, dubUrl, reqHeaders, deadline).catch(function () { return null; });
-          }))
+          })
         : [];
       const defaultRoot = await defaultPromise;
       return {

@@ -42,22 +42,25 @@ async function apiGet(path, params, opts) {
   const suffix = query(Object.assign({}, params || {}));
   const options = opts || {};
   for (let i = 0; i < allKeys.length; i += 1) {
-    for (let h = 0; h < API_HOSTS.length; h += 1) {
-      if (options.deadline && Date.now() >= options.deadline) return null;
-      if (options.signal && options.signal.aborted) return null;
+    if (options.deadline && Date.now() >= options.deadline) return null;
+    if (options.signal && options.signal.aborted) return null;
+    const attempts = API_HOSTS.map(function (host) {
       const url =
-        API_HOSTS[h] +
+        host +
         path +
         '?api_key=' +
         encodeURIComponent(allKeys[i]) +
         (suffix ? '&' + suffix : '');
-      const json = await http.getJson(url, {
+      return http.getJson(url, {
         timeoutMs: 3000,
         deadline: options.deadline,
         signal: options.signal,
       });
-      if (json && !json.status_code) return json;
-    }
+    });
+    const json = await http.firstSuccess(attempts, function (item) {
+      return !!(item && !item.status_code);
+    });
+    if (json) return json;
   }
   return null;
 }

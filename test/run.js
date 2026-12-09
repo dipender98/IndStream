@@ -1576,7 +1576,7 @@ test('resolveMeta accepts numeric and tmdb-prefixed ids', async function () {
     assert.ok(urls[0].indexOf('/movie/27205') >= 0);
     const show = await tmdb.resolveMeta('tmdb:66732', 'series');
     assert.strictEqual(show.id, 66732);
-    assert.ok(urls[1].indexOf('/tv/66732') >= 0);
+    assert.ok(urls.some(function (url) { return url.indexOf('/tv/66732') >= 0; }));
     assert.strictEqual(await tmdb.resolveMeta('not-an-id', 'movie'), null);
   } finally {
     http.getJson = original;

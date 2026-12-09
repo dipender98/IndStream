@@ -98,7 +98,7 @@ module.exports = {
     });
 
     if (out.length && ctx.deadline && Date.now() < ctx.deadline) {
-      await Promise.all(out.map(function (stream) {
+      await http.parallelMap(out, 4, function (stream) {
         const subUrl = stream._subtitleListUrl;
         delete stream._subtitleListUrl;
         if (!subUrl) return Promise.resolve();
@@ -123,7 +123,7 @@ module.exports = {
         }, function () {
           /* subtitle tracks are best effort */
         });
-      }));
+      });
     } else {
       out.forEach(function (stream) {
         delete stream._subtitleListUrl;
