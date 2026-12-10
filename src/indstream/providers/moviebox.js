@@ -49,6 +49,7 @@ const MOBILE_TOKEN_TTL_MS = 6 * 60 * 60 * 1000;
 
 let tokenCache = '';
 let tokenAt = 0;
+let bearerInFlight = null;
 let lastPlayAt = 0;
 let mobileToken = '';
 let mobileTokenAt = 0;
@@ -113,15 +114,27 @@ module.exports = {
       }
       return { headers: headers, items: found };
     })();
-    const mobileSearch = type === 'movie' ? searchMobile(ctx, title) : Promise.resolve([]);
-    const searched = await Promise.allSettled([webSearch, mobileSearch]);
-    const webResult = searched[0].status === 'fulfilled' ? searched[0].value : { headers: null, items: null };
+    let webResult;
+    try {
+      webResult = await webSearch;
+    } catch (e) {
+      webResult = { headers: null, items: null };
+    }
     const baseHeaders = webResult.headers;
     let items = webResult.items;
-    let mobileItems = searched[1].status === 'fulfilled' && Array.isArray(searched[1].value) ? searched[1].value : [];
-    if ((!items || !items.length) && !mobileItems.length) return [];
-
+    let mobileItems = [];
     let subjects = combinedSubjects(items, mobileItems, titles, type);
+    // The mobile catalogue is a fallback only; it must not hold up web matches.
+    if (!subjects.length && type === 'movie' && Date.now() < deadline - 1500) {
+      try {
+        mobileItems = await searchMobile(ctx, title);
+      } catch (e) {
+        mobileItems = [];
+      }
+      if (!Array.isArray(mobileItems)) mobileItems = [];
+      if (mobileItems.length) subjects = combinedSubjects(items, mobileItems, titles, type);
+    }
+    if ((!items || !items.length) && !mobileItems.length) return [];
     if (!subjects.length && Date.now() < deadline - 2500) {
       const altTitles = [];
       if (originalTitle && titles.length > 1) altTitles.push(originalTitle);
@@ -131,23 +144,26 @@ module.exports = {
         altTitles.push(simple);
       }
       if (altTitles.length) {
-        const altJobs = [];
-        altTitles.forEach(function (altTitle) {
-          altJobs.push(baseHeaders ? searchItems(baseHeaders, altTitle, subjectType, ctx) : Promise.resolve(null));
-          altJobs.push(type === 'movie' ? searchMobile(ctx, altTitle) : Promise.resolve([]));
-        });
-        const altSearched = await Promise.allSettled(altJobs);
-        altTitles.forEach(function (altTitle, index) {
-          const webHit = altSearched[index * 2];
-          const mobileHit = altSearched[index * 2 + 1];
-          if (webHit && webHit.status === 'fulfilled' && Array.isArray(webHit.value) && webHit.value.length) {
-            items = (items || []).concat(webHit.value);
-          }
-          if (mobileHit && mobileHit.status === 'fulfilled' && Array.isArray(mobileHit.value) && mobileHit.value.length) {
-            mobileItems = mobileItems.concat(mobileHit.value);
+        const altWeb = await Promise.allSettled(altTitles.map(function (altTitle) {
+          return baseHeaders ? searchItems(baseHeaders, altTitle, subjectType, ctx) : Promise.resolve(null);
+        }));
+        altWeb.forEach(function (hit) {
+          if (hit.status === 'fulfilled' && Array.isArray(hit.value) && hit.value.length) {
+            items = (items || []).concat(hit.value);
           }
         });
         subjects = combinedSubjects(items, mobileItems, titles.concat(altTitles), type);
+        if (!subjects.length && type === 'movie' && Date.now() < deadline - 1500) {
+          const altMobile = await Promise.allSettled(altTitles.map(function (altTitle) {
+            return searchMobile(ctx, altTitle);
+          }));
+          altMobile.forEach(function (hit) {
+            if (hit.status === 'fulfilled' && Array.isArray(hit.value) && hit.value.length) {
+              mobileItems = mobileItems.concat(hit.value);
+            }
+          });
+          if (mobileItems.length) subjects = combinedSubjects(items, mobileItems, titles.concat(altTitles), type);
+        }
       }
     }
     if (!subjects.length) {
@@ -169,11 +185,8 @@ module.exports = {
       if (Date.now() > deadline) return Promise.resolve([]);
       return subjectStreams(ref, baseHeaders, type, seasonKey, episodeKey, ctx);
     }));
-    for (let i = 0; i < jobs.length; i += 1) {
-      if (Date.now() > deadline) break;
-      const job = jobs[i];
-      if (job.status !== 'fulfilled' || !job.value) continue;
-      job.value.forEach(function (s) {
+    const mergeStreams = function (streams) {
+      (streams || []).forEach(function (s) {
         const key = streamKey(s);
         const prev = seen[key];
         if (prev) {
@@ -186,6 +199,26 @@ module.exports = {
         seen[key] = s;
         out.push(s);
       });
+    };
+    for (let i = 0; i < jobs.length; i += 1) {
+      if (Date.now() > deadline) break;
+      const job = jobs[i];
+      if (job.status !== 'fulfilled' || !job.value) continue;
+      mergeStreams(job.value);
+    }
+    // The web ladder can top out below the floor while the mobile detail still has usable rungs.
+    if (!out.length && type === 'movie' && Date.now() < deadline - 1500) {
+      for (let i = 0; i < eligible.length && i < 2; i += 1) {
+        if (Date.now() >= deadline - 800) break;
+        let extra = [];
+        try {
+          extra = await mobileSubjectStreams(eligible[i], ctx);
+        } catch (e) {
+          extra = [];
+        }
+        mergeStreams(extra);
+        if (out.length) break;
+      }
     }
     return out;
   },
@@ -222,23 +255,33 @@ function headersFor(token) {
 
 async function fetchBearer(forceRefresh, ctx) {
   if (!forceRefresh && tokenCache && Date.now() - tokenAt < TOKEN_TTL_MS) return tokenCache;
+  if (!forceRefresh && bearerInFlight) return bearerInFlight;
   const net = (ctx && ctx.http) || http;
-  const res = await net.request(BASE + '/wefeed-h5api-bff/app/get-latest-app-pkgs?app_name=moviebox', {
-    timeoutMs: 8000,
-    headers: Object.assign({}, REGION_HEADERS),
+  bearerInFlight = (async function () {
+    const res = await net.request(BASE + '/wefeed-h5api-bff/app/get-latest-app-pkgs?app_name=moviebox', {
+      timeoutMs: 8000,
+      headers: Object.assign({}, REGION_HEADERS),
+    });
+    const xUser = res.headers && res.headers.get ? res.headers.get('x-user') : '';
+    if (!xUser) return null;
+    let token = '';
+    try {
+      token = JSON.parse(xUser).token || '';
+    } catch (error) {
+      token = '';
+    }
+    if (!token) return null;
+    tokenCache = token;
+    tokenAt = Date.now();
+    return token;
+  })().then(function (value) {
+    bearerInFlight = null;
+    return value;
+  }, function () {
+    bearerInFlight = null;
+    return null;
   });
-  const xUser = res.headers && res.headers.get ? res.headers.get('x-user') : '';
-  if (!xUser) return null;
-  let token = '';
-  try {
-    token = JSON.parse(xUser).token || '';
-  } catch (error) {
-    token = '';
-  }
-  if (!token) return null;
-  tokenCache = token;
-  tokenAt = Date.now();
-  return token;
+  return bearerInFlight;
 }
 
 function unwrapData(json) {
@@ -270,20 +313,29 @@ function mobileCanonicalUrl(url) {
   return path + '?' + pairs.map(function (pair) { return pair[0] + '=' + pair[1]; }).join('&');
 }
 
-// The mobile host signs the canonical path only; body bytes are not part of it.
-function mobileSignature(method, url, ts) {
-  const canonical = [method, 'application/json', 'application/json; charset=utf-8', '', String(ts), '', mobileCanonicalUrl(url)].join('\n');
+// The mobile signature covers the body length and hash as well as the path.
+function mobileSignature(method, url, ts, body) {
+  const bytes = body ? Buffer.from(String(body), 'utf8') : null;
+  const canonical = [
+    method,
+    'application/json',
+    'application/json; charset=utf-8',
+    bytes ? String(bytes.length) : '',
+    String(ts),
+    bytes ? crypto.createHash('md5').update(bytes.slice(0, 102400)).digest('hex') : '',
+    mobileCanonicalUrl(url),
+  ].join('\n');
   const mac = crypto.createHmac('md5', MOBILE_KEY).update(canonical, 'utf8').digest('base64');
   return ts + '|2|' + mac;
 }
 
-function mobileHeaders(url, method, ts, token) {
+function mobileHeaders(url, method, ts, token, body) {
   const headers = Object.assign({
     'User-Agent': MOBILE_UA,
     Accept: 'application/json',
     'Content-Type': 'application/json; charset=utf-8',
     'x-client-token': ts + ',' + crypto.createHash('md5').update(String(ts).split('').reverse().join('')).digest('hex'),
-    'x-tr-signature': mobileSignature(method, url, ts),
+    'x-tr-signature': mobileSignature(method, url, ts, body),
     'x-client-info': MOBILE_CLIENT_INFO,
     'x-client-status': '0',
   }, REGION_HEADERS);
@@ -328,7 +380,7 @@ async function mobileRequest(ctx, path, options) {
       method: method,
       body: body || undefined,
       timeoutMs: Math.min(Number(ctx.timeoutMs) || 8000, 8000),
-      headers: mobileHeaders(url, method, Date.now(), token),
+      headers: mobileHeaders(url, method, Date.now(), token, body),
     };
     let res = useH2 ? await net.requestH2(url, requestOpts) : await net.request(url, requestOpts);
     // Some hosts reject POST over one transport; fall back before giving up.
@@ -349,7 +401,9 @@ async function mobileRequest(ctx, path, options) {
       continue;
     }
     if (!res.ok || !res.text) {
-      if (res.status >= 500 || res.status === 406 || res.status === 429 || res.status === 403 || res.status === 441) continue;
+      // A missing title is authoritative for this host; other hosts share the catalogue.
+      if (res.status === 406) return null;
+      if (res.status >= 500 || res.status === 429 || res.status === 403 || res.status === 441) continue;
       return null;
     }
     let json = null;
@@ -521,6 +575,9 @@ function cleanTitle(rawTitle) {
     const value = String(inner).trim();
     if (/^(?:19|20)\d{2}$/.test(value)) return ' ';
     if (/^(?:4k|uhd|1080p?|720p?|2160p?)$/i.test(value)) return ' ';
+    if (/\bfull\s*movie\b/i.test(value)) return ' ';
+    if (/\b(?:cam|hdrip|web[- ]?dl|webrip|bluray|blu[- ]?ray|dvdrip|hdcam)\b/i.test(value)) return ' ';
+    if (/\bdual\s*(?:audio|dubbed?)\b/i.test(value)) return ' ';
     if (util.languageNames(value).length) return ' ';
     return full;
   });

@@ -23,11 +23,14 @@ const FASTDL_RE = /https?:\/\/fastdl\.[a-z]{2,10}\/embed(?:\.php)?\?download=[A-
 const VCLOUD_RE = /https?:\/\/vcloud\.[a-z]{2,10}\/[A-Za-z0-9_\-]{6,}/gi;
 // Non-global copy for one-off tests: a global regex keeps lastIndex between calls.
 const GATEWAY_RE = /^https?:\/\/(?:nexdrive\.[a-z]{2,10}\/genxfm|gdflix\.[a-z]{2,10}\/|filepress\.[a-z]{2,10}\/|fastdl\.[a-z]{2,10}\/embed(?:\.php)?\?download=|vcloud\.[a-z]{2,10}\/[A-Za-z0-9_\-]{6,})/i;
-const GATEWAY_LIMIT = 8;
+const GATEWAY_LIMIT = 24;
 const DIRECT_RE = /https?:\/\/video-downloads\.googleusercontent\.com\/[^"'\s<>]+/;
 const R2_RE = /https?:\/\/[^"'\s<>]*r2\.cloudflarestorage\.com\/[^"'\s<>]*/gi;
 const REURL_RE = /dl\.php\?link=(https?:\/\/[^"'\s<>&]+)/;
 const GDRIVE_RE = /https?:\/\/video-downloads\.googleusercontent\.com\/\S+/;
+const PIXELDRAIN_RE = /(https?:\/\/pixeldrain\.[a-z]{2,10})\/(?:u\/)?([A-Za-z0-9]+)/i;
+const WORKER_RE = /^https?:\/\/[^/]+\.workers\.dev\//i;
+const PXL_VAR_RE = /var\s+pxl\s*=\s*['"]([^'"]+)['"]/i;
 const DOWNLOAD_BTN_RE = /<a\b[\s\S]*?href="([^"]+)"[\s\S]*?<button\b[^>]*class="[^"]*\bdwd-button\b[^"]*"[\s\S]*?<\/button>[\s\S]*?<\/a>/gi;
 
 let healedBase = 0;
@@ -328,7 +331,7 @@ function extractDownloadGroups(documentText) {
 
 async function resolveGateway(net, gatewayUrl, referer, deadline) {
   if (/^https?:\/\/vcloud\./i.test(String(gatewayUrl || ''))) {
-    return resolveVcloud(net, gatewayUrl, referer);
+    return resolveVcloud(net, gatewayUrl, referer, deadline);
   }
   let body = '';
   try {
@@ -345,7 +348,7 @@ async function resolveGateway(net, gatewayUrl, referer, deadline) {
     });
   });
   (body.match(VCLOUD_RE) || []).forEach(function (url) {
-    jobs.push(function () { return resolveVcloud(net, url, gatewayUrl); });
+    jobs.push(function () { return resolveVcloud(net, url, gatewayUrl, deadline); });
   });
   const lists = await http.parallelMap(jobs, GATEWAY_LIMIT, function (job) {
     return Date.now() > deadline ? [] : job();
@@ -372,7 +375,7 @@ async function resolveFastdl(net, embedUrl, referer) {
   return direct ? direct[0] : '';
 }
 
-async function resolveVcloud(net, vcloudUrl, referer) {
+async function resolveVcloud(net, vcloudUrl, referer, deadline) {
   let page = '';
   try {
     page = await net.getText(vcloudUrl, {
@@ -390,39 +393,55 @@ async function resolveVcloud(net, vcloudUrl, referer) {
   };
   const inner = decode(m[1]);
   if (!inner || inner.indexOf('http') !== 0) return [];
-  let token = '';
-  try {
-    token = await net.getText(inner, { timeoutMs: 15000, headers: { Referer: vcloudUrl, 'User-Agent': http.DEFAULT_UA } });
-  } catch (e) { return []; }
-  if (!token) return [];
-  const out = [];
+  // The token page signs a fresh set per request, so a blank page is worth one retry.
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (deadline && Date.now() > deadline - 300) return [];
+    let token = '';
+    try {
+      token = await net.get2Text(inner, { timeoutMs: 15000, headers: { Referer: vcloudUrl, 'User-Agent': http.DEFAULT_UA } });
+    } catch (e) { token = ''; }
+    if (!token) continue;
+    const found = vcloudLinks(token);
+    if (found.r2.length) return found.r2;
+    if (found.fallback.length) return [found.fallback[0]];
+  }
+  return [];
+}
+
+function vcloudLinks(token) {
+  const r2 = [];
+  const workers = [];
+  const seen = {};
   const re = /<a\b[^>]*href="([^"]+)"[^>]*>[\s\S]*?<\/a>/gi;
-  let a;
-  while ((a = re.exec(token))) {
-    const href = a[1];
+  let match;
+  while ((match = re.exec(String(token || '')))) {
+    const href = match[1];
+    if (!href || href === '#') continue;
     if (filehost.isArchiveUrl(href)) continue;
-    if ((/r2\.cloudflarestorage\.com/i.test(href) || /\.r2\.dev\//i.test(href)) && out.indexOf(href) < 0) out.push(href);
+    if (r2.indexOf(href) < 0 && (/r2\.cloudflarestorage\.com/i.test(href) || /\.r2\.dev\//i.test(href))) {
+      r2.push(href);
+      continue;
+    }
+    if (!seen[href] && /\bclass="[^"]*\bbtn\b/i.test(match[0]) && WORKER_RE.test(href)) {
+      seen[href] = true;
+      workers.push(href);
+    }
   }
-  const gpdlLinks = [];
-  const gpdlRe = /https?:\/\/[^"' ]*gpdl[^"' ]*hubcloud[^"' ]+/gi;
-  let gm;
-  while ((gm = gpdlRe.exec(String(token || '')))) {
-    if (gpdlLinks.indexOf(gm[0]) < 0) gpdlLinks.push(gm[0]);
-  }
-  if (gpdlLinks.length) {
-    const lists = await http.parallelMap(gpdlLinks, 2, async function (href) {
-      try {
-        const files = await filehost.hubDriveFiles(href, inner, net);
-        return (files || []).map(function (f) { return f && f.url; }).filter(Boolean);
-      } catch (e) { return []; }
-    });
-    lists.forEach(function (list) {
-      (list || []).forEach(function (url) {
-        if (!filehost.isArchiveUrl(url) && out.indexOf(url) < 0) out.push(url);
-      });
-    });
-  }
-  return out;
+  const pxl = (String(token || '').match(PXL_VAR_RE) || [])[1] || '';
+  const fallback = [];
+  const pixel = pixelApi(pxl);
+  if (pixel) fallback.push(pixel);
+  workers.forEach(function (url) {
+    if (fallback.indexOf(url) < 0) fallback.push(url);
+  });
+  return { r2: r2, fallback: fallback };
+}
+
+function pixelApi(href) {
+  const text = String(href || '');
+  if (/pixeldrain\.[a-z]{2,10}\/api\/file\/[A-Za-z0-9]+/i.test(text)) return text;
+  const match = text.match(PIXELDRAIN_RE);
+  return match ? match[1] + '/api/file/' + match[2] + '?download' : '';
 }
 
 function languageFrom(text) {
@@ -450,4 +469,6 @@ module.exports._test = {
   extractDownloadGroups: extractDownloadGroups,
   isGateway: isGateway,
   heightOf: heightOf,
+  vcloudLinks: vcloudLinks,
+  pixelApi: pixelApi,
 };

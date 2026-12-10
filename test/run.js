@@ -837,6 +837,25 @@ test('mobileSignature carries schema version', function () {
   assert.strictEqual(parts[1], '2');
   assert.ok(parts[2].length > 10);
 });
+test('mobileSignature signs the body', function () {
+  const withBody = moviebox._test.mobileSignature('POST', 'https://api.example.com/p?a=1', 1700000000000, '{"keyword":"x"}');
+  const withoutBody = moviebox._test.mobileSignature('POST', 'https://api.example.com/p?a=1', 1700000000000, '');
+  assert.notStrictEqual(withBody, withoutBody);
+  assert.strictEqual(withBody.split('|')[0], '1700000000000');
+});
+test('matchSubjects strips bracket qualifiers', function () {
+  const items = [
+    { subjectId: '9', title: 'Spider-Man: Brand New Day[Hindi] [Full movie]' },
+    { subjectId: '10', title: 'Some Movie [CAM]' },
+  ];
+  const subjects = moviebox._test.matchSubjects(items, 'Spider-Man: Brand New Day', 'movie', 1);
+  assert.strictEqual(subjects.length, 1);
+  assert.strictEqual(subjects[0].id, '9');
+  assert.strictEqual(subjects[0].language, 'Hindi');
+  const cam = moviebox._test.matchSubjects(items, 'Some Movie', 'movie', 1);
+  assert.strictEqual(cam.length, 1);
+  assert.strictEqual(cam[0].id, '10');
+});
 test('mobileLanguage reads declared dub rows', function () {
   const detail = {
     language: 'English',
@@ -1089,6 +1108,31 @@ test('isGateway keeps every link after another gateway', function () {
   assert.strictEqual(vegamovies._test.isGateway('https://vcloud.my/abc123'), true);
   assert.strictEqual(vegamovies._test.isGateway('https://fastdl.beer/embed?download=abc'), true);
   assert.strictEqual(vegamovies._test.isGateway('https://example.com/file'), false);
+});
+test('vcloudLinks prefers R2, then the pxl value, then worker buttons', function () {
+  const token =
+    '<a href="https://bucket.r2.cloudflarestorage.com/file.mkv?sig=1">Download</a>' +
+    '<a class="btn btn-success" href="https://host.workers.dev/abc">Download</a>' +
+    '<script>var pxl = "https://pixeldrain.dev/u/real123";</script>';
+  const out = vegamovies._test.vcloudLinks(token);
+  assert.deepStrictEqual(out.r2, ['https://bucket.r2.cloudflarestorage.com/file.mkv?sig=1']);
+  assert.deepStrictEqual(out.fallback, [
+    'https://pixeldrain.dev/api/file/real123?download',
+    'https://host.workers.dev/abc',
+  ]);
+});
+test('vcloudLinks uses a worker button when no pxl value exists', function () {
+  const out = vegamovies._test.vcloudLinks('<a class="btn" href="https://host.workers.dev/abc">Download</a>');
+  assert.deepStrictEqual(out.fallback, ['https://host.workers.dev/abc']);
+});
+test('vcloudLinks ignores non-button worker links', function () {
+  const out = vegamovies._test.vcloudLinks('<a href="https://host.workers.dev/ad">Ad</a>');
+  assert.strictEqual(out.fallback.length, 0);
+});
+test('pixelApi converts share links to direct downloads', function () {
+  assert.strictEqual(vegamovies._test.pixelApi('https://pixeldrain.dev/u/abc123'), 'https://pixeldrain.dev/api/file/abc123?download');
+  assert.strictEqual(vegamovies._test.pixelApi('https://pixeldrain.dev/api/file/abc123?download'), 'https://pixeldrain.dev/api/file/abc123?download');
+  assert.strictEqual(vegamovies._test.pixelApi('https://example.com/u/abc123'), '');
 });
 
 section('wecollege');
