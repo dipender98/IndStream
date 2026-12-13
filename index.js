@@ -20,9 +20,7 @@ const moviebox = require('./src/indstream/providers/moviebox');
 const hub4k = require('./src/indstream/providers/hub4k');
 const netmirror = require('./src/indstream/providers/netmirror');
 const vegamovies = require('./src/indstream/providers/vegamovies');
-const vidy = require('./src/indstream/providers/vidy');
 const vidlink = require('./src/indstream/providers/vidlink');
-const gdmirror = require('./src/indstream/providers/gdmirror');
 const moviesdrive = require('./src/indstream/providers/moviesdrive');
 const allanime = require('./src/indstream/providers/allanime');
 const hianime = require('./src/indstream/providers/hianime');
@@ -30,6 +28,8 @@ const animeworld = require('./src/indstream/providers/animeworld');
 const vidrock = require('./src/indstream/providers/vidrock');
 const toonix = require('./src/indstream/providers/toonix');
 const play4u = require('./src/indstream/providers/play4u');
+const bikiniflix = require('./src/indstream/providers/bikiniflix');
+const lemovie = require('./src/indstream/providers/lemovie');
 const streamCacheModule = require('./src/indstream/cache');
 const userStoreModule = require('./src/indstream/userStore');
 
@@ -37,10 +37,10 @@ const userStoreModule = require('./src/indstream/userStore');
 // resolution briefly; signed links stay valid far longer than this window.
 const streamCache = streamCacheModule.createTtlCache({ ttlMs: 120000, maxEntries: 400 });
 
-const ALL_PROVIDERS = [hdhub, vidrift, moviebox, hub4k, netmirror, vegamovies, vidy, vidlink, gdmirror, moviesdrive, allanime, hianime, animeworld, vidrock, toonix, play4u];
+const ALL_PROVIDERS = [hdhub, vidrift, moviebox, hub4k, netmirror, vegamovies, vidlink, moviesdrive, allanime, hianime, animeworld, vidrock, toonix, play4u, bikiniflix, lemovie];
 
 // The default install selection; only sources with live-probe evidence belong here.
-const RECOMMENDED_IDS = ['hdhub', 'vidrift', 'vegamovies', 'vidrock', 'hianime', 'animeworld', 'toonix'];
+const RECOMMENDED_IDS = ['hdhub', 'vidrift', 'vegamovies', 'vidrock', 'hianime', 'animeworld', 'toonix', 'bikiniflix', 'lemovie'];
 
 const PORT = Number(process.env.PORT) || 8080;
 const HOST = process.env.HOST || '0.0.0.0';
@@ -294,9 +294,10 @@ let statusTimer = null;
 
 async function checkProviderStatus() {
   const normalProbes = [
-    { label: 'Inception', type: 'movie', id: '27205', season: 0, episode: 0 },
-    { label: 'John Wick', type: 'movie', id: '245891', season: 0, episode: 0 },
-    { label: 'Stranger Things', type: 'series', id: '66732', season: 1, episode: 1 },
+    { label: 'Avatar', type: 'movie', id: '19995', season: 0, episode: 0 },
+    { label: 'Dune: Part Two', type: 'movie', id: '693134', season: 0, episode: 0 },
+    { label: 'Game of Thrones', type: 'series', id: '1399', season: 1, episode: 1 },
+    { label: 'Breaking Bad', type: 'series', id: '1396', season: 1, episode: 1 },
   ];
   const animeProbes = [
     { label: 'Your Name', type: 'movie', id: '372058', season: 0, episode: 0 },

@@ -5,9 +5,7 @@ const PROVIDERS = [
   { id: 'hub4k', name: '4KHDHub', mark: '4K', tags: ['4K', '1080p', 'Multi-Audio', 'Stream', 'Download'] },
   { id: 'netmirror', name: 'NetMirror', mark: 'NM', tags: ['Multi-Audio', 'Stream', 'Download', 'Fast'] },
   { id: 'vegamovies', name: 'Vegamovies', mark: 'VG', tags: ['4K', 'Multi-Audio', 'Download', 'Slow'] },
-  { id: 'vidy', name: 'Vidy', mark: 'VD', tags: ['4K', '1080p', 'Multi-Audio', 'Stream', 'Fast'] },
   { id: 'vidlink', name: 'VidLink', mark: 'VK', tags: ['1080p', 'Stream', 'Very Fast'] },
-  { id: 'gdmirror', name: 'GD Mirror', mark: 'GM', tags: ['1080p', 'Multi-Audio', 'Stream', 'Fast'] },
   { id: 'moviesdrive', name: 'MoviesDrive', mark: 'MD', tags: ['4K', '1080p', 'Multi-Audio', 'Download', 'Slow'] },
   { id: 'vidrock', name: 'VidRock', mark: 'VK2', tags: ['1080p', 'Multi-Audio', 'Stream', 'Fast'] },
   { id: 'allanime', name: 'AllAnime', mark: 'AA', tags: ['1080p', 'Anime', 'Stream', 'Fast'] },
@@ -15,6 +13,8 @@ const PROVIDERS = [
   { id: 'animeworld', name: 'AnimeWorld', mark: 'AW', tags: ['1080p', 'Anime', 'Multi-Audio', 'Stream'] },
   { id: 'toonix', name: 'Toonix', mark: 'TX', tags: ['1080p', 'Anime', 'Multi-Audio', 'Stream', 'Fast'] },
   { id: 'play4u', name: 'Play4u', mark: 'P4', tags: ['1080p', 'Multi-Audio', 'Stream', 'Fast'] },
+  { id: 'bikiniflix', name: 'BikiniFlix', mark: 'BF', tags: ['4K', '1080p', 'Stream', 'Fast'] },
+  { id: 'lemovie', name: 'LEMovie', mark: 'LE', tags: ['1080p', 'Multi-Audio', 'Stream', 'Fast'] },
 ];
 
 const QUALITY_TAGS = ['4K', '1080p', '720p'];
@@ -48,7 +48,7 @@ const LANGS = ['Multi', 'Original'].concat(
 );
 
 const QUALITY_KEYS = ['2160', '1440', '1080', '720', 'auto', 'unknown'];
-const RECOMMENDED_IDS = ['hdhub', 'vidrift', 'vegamovies', 'vidrock', 'hianime', 'animeworld', 'toonix'];
+const RECOMMENDED_IDS = ['hdhub', 'vidrift', 'vegamovies', 'vidrock', 'hianime', 'animeworld', 'toonix', 'bikiniflix', 'lemovie'];
 const QUALITIES = [
   { id: '2160', name: '4K/2160p', mark: '4K', meta: '2160p and above' },
   { id: '1440', name: '2K/1440p', mark: '2K', meta: '1440p' },
@@ -167,7 +167,7 @@ const LS_LANG_MIGRATE = 'indstream.langDefaults.v4';
 const LS_PROVIDER_MIGRATE = 'indstream.providerDefaults.v8';
 const LS_STYLE_MIGRATE = 'indstream.styleDefault.v1';
 const LEGACY_DEFAULT_PROVIDERS = ['hdhub', 'vidrift', 'moviebox', 'hub4k'];
-const PREVIOUS_DEFAULT_PROVIDERS = ['hdhub', 'vidrift', 'netmirror', 'vidy', 'vegamovies', 'allanime', 'hianime', 'animeworld'];
+const PREVIOUS_DEFAULT_PROVIDERS = ['hdhub', 'vidrift', 'netmirror', 'vegamovies', 'allanime', 'hianime', 'animeworld'];
 const ALL_DEFAULT_PROVIDERS = PROVIDERS.map(function (p) { return p.id; });
 const LS_WELCOME = 'indstream.welcome.dismissed';
 const LS_PROFILES = 'indstream.profiles.v1';
