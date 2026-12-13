@@ -14,7 +14,7 @@ const LANGS = [
 ];
 
 // Lanes that have returned live sources; queried first to keep the request count low.
-const PRIMARY_LANES = ['miami', 'boise', 'phoenix', 'portland', 'seattle', 'cancun', 'reno'];
+const PRIMARY_LANES = ['miami', 'phoenix', 'portland', 'seattle', 'berlin'];
 const PRIMARY_BATCH = 6;
 const MIN_PRIMARY_SOURCES = 4;
 const SEED_TTL_MS = 20000;
@@ -160,7 +160,7 @@ function sources(plainText) {
   arr.forEach(function (item) {
     if (!item || typeof item.url !== 'string' || item.url.indexOf('http') !== 0) return;
     out.push({
-      url: item.url.replace(/\/vdb\//i, '/vd/'),
+      url: item.url.replace(/\/vdb\//gi, '/vd/'),
       quality: String(item.quality || ''),
       language: String(item.language || item.audio || item.lang || item.audioLanguage || ''),
     });
@@ -352,7 +352,7 @@ function createProvider(options) {
           }
           return dedupeSources(collected);
         })().then(function (list) {
-          sourceCache.set(cacheKey, { at: Date.now(), sources: list });
+          if (list.length) sourceCache.set(cacheKey, { at: Date.now(), sources: list });
           pruneCache(sourceCache, 'at', 200);
           return list;
         }, function () { return []; }).then(function (list) {
@@ -364,7 +364,6 @@ function createProvider(options) {
 
       const all = await pending;
       const out = await filterAutos(net, buildStreams(config, providerHeaders, all), deadline);
-      if (out.length) await tmdb.awaitMeta(ctx, 400);
       return out;
     },
 
@@ -382,7 +381,7 @@ function createProvider(options) {
 // The API exposes the same media under /vd/ and /vdb/; keep one copy,
 // preferring the canonical /vd/ path.
 function sourceKey(url) {
-  return String(url || '').replace(/\/vdb\//i, '/vd/');
+  return String(url || '').replace(/\/vdb\//gi, '/vd/');
 }
 
 function dedupeSources(list) {
@@ -413,20 +412,26 @@ async function filterAutos(net, streams, deadline) {
 
 function buildStreams(config, providerHeaders, list) {
   const out = [];
+  const seenDisplay = {};
   (list || []).forEach(function (source) {
     const isDash = /\.mpd(?:[?#]|$)/i.test(source.url);
     const isHls = /\.m3u8(?:[?#]|$)/i.test(source.url);
     const height = util.parseHeight(source.quality);
+    if (util.isKnownBelowFloor(height, 720)) return;
+    const language = util.languageNames(source.language).join(', ') ||
+      (LANGS.indexOf(source.quality.trim().toLowerCase()) >= 0
+        ? util.languageLabel(source.quality)
+        : '');
+    const displayKey = height + '|' + language;
+    if (seenDisplay[displayKey]) return;
+    seenDisplay[displayKey] = true;
     out.push({
       provider: config.name,
       url: source.url,
       type: isDash ? 'dash' : isHls ? 'hls' : 'mp4',
       quality: util.qualityLabel(height),
       height: height,
-      language: util.languageNames(source.language).join(', ') ||
-        (LANGS.indexOf(source.quality.trim().toLowerCase()) >= 0
-          ? util.languageLabel(source.quality)
-          : ''),
+      language: language,
       size: '',
       title: '',
       headers: Object.assign({ 'User-Agent': http.DEFAULT_UA }, providerHeaders),

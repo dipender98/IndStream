@@ -32,7 +32,7 @@ module.exports = {
 
   async resolve(ctx) {
     const net = ctx.http || http;
-    const meta = await tmdb.awaitMeta(ctx, 800);
+    const meta = await tmdb.awaitMeta(ctx, 2000);
     if (meta && Array.isArray(meta.genres) && meta.genres.length &&
         !meta.genres.some(function (genre) { return /animation|anime/i.test(String(genre)); })) {
       return [];
@@ -66,14 +66,18 @@ module.exports = {
     let pageUrl = card.url;
     let pageHtml = seriesHtml;
     if (!movie) {
+      const season = Math.max(1, Number(ctx.season) || 1);
+      const episode = Math.max(1, Number(ctx.episode) || 1);
       const postId = animePostId(seriesHtml);
       const episodeUrl = postId
-        ? await findAnimeEpisode(net, seriesHtml, postId, Math.max(1, Number(ctx.season) || 1), Math.max(1, Number(ctx.episode) || 1), opts(4000))
+        ? await findAnimeEpisode(net, seriesHtml, postId, season, episode, opts(4000))
         : '';
       if (!episodeUrl || !alive()) return [];
       pageUrl = episodeUrl;
       pageHtml = await net.getText(episodeUrl, opts(5000));
       if (!pageHtml || !alive()) return [];
+      const epTag = ((pageHtml.match(/<title>([^<]+)<\/title>/i) || [])[1] || '').match(/(\d{1,2})x(\d{1,3})/);
+      if (epTag && (Number(epTag[1]) !== season || Number(epTag[2]) !== episode)) return [];
     }
 
     const playerId = animePlayerId(pageHtml);
@@ -83,7 +87,7 @@ module.exports = {
 
     const manifest = await net.getText(masterUrl, opts(4000, PLAYER_REFERER));
     const info = masterInfo(manifest, masterUrl);
-    if (info.height > 0 && info.height < 720) return [];
+    if (!info.height || info.height < 720) return [];
 
     const out = [{
       provider: module.exports.name,
@@ -99,7 +103,6 @@ module.exports = {
       headers: { Referer: PLAYER_REFERER, 'User-Agent': http.DEFAULT_UA },
       subtitles: info.subtitles,
     }];
-    await tmdb.awaitMeta(ctx, 300);
     ctx.log('animeworld: ' + out.length + ' streams');
     return out;
   },
@@ -206,7 +209,7 @@ function pickEpisodeOf(links, season, episode) {
   const byNumber = list.filter(function (url) { return animeEpisodeNumber(url) === episode; });
   const pool = season > 1 && byNumber.length ? byNumber : list;
   if (season > 1) {
-    const atPosition = pool.sort(function (a, b) {
+    const atPosition = pool.slice().sort(function (a, b) {
       return (animeEpisodeNumber(a) || 9999) - (animeEpisodeNumber(b) || 9999);
     })[episode - 1];
     if (atPosition) return atPosition;
@@ -277,6 +280,15 @@ function masterInfo(text, masterUrl) {
   const out = { height: 0, languages: [], subtitles: [] };
   if (source.indexOf('#EXTM3U') < 0 && source.indexOf('#EXT-X-STREAM-INF') < 0) return out;
 
+  const referencedAudio = {};
+  const streamRe = /#EXT-X-STREAM-INF:([^\n\r]*)/gi;
+  let streamMatch;
+  while ((streamMatch = streamRe.exec(source))) {
+    const group = (streamMatch[1].match(/AUDIO="?([^",]+)"?/i) || [])[1] || '';
+    if (group) referencedAudio[group] = true;
+  }
+  const hasReferencedAudio = Object.keys(referencedAudio).length > 0;
+
   const mediaRe = /#EXT-X-MEDIA:([^\n\r]+)/gi;
   const tracks = {};
   let match;
@@ -287,15 +299,18 @@ function masterInfo(text, masterUrl) {
     const lang = (attrs.match(/LANGUAGE="?([^",]+)"?/i) || [])[1] || '';
     const uri = (attrs.match(/URI="?([^",]+)"?/i) || [])[1] || '';
     if (/AUDIO/i.test(type)) {
-      util.languageNames(name + ' ' + lang).forEach(function (language) {
-        if (out.languages.indexOf(language) < 0) out.languages.push(language);
-      });
+      const groupId = (attrs.match(/GROUP-ID="?([^",]+)"?/i) || [])[1] || '';
+      if (!hasReferencedAudio || referencedAudio[groupId]) {
+        util.languageNames(name + ' ' + lang).forEach(function (language) {
+          if (out.languages.indexOf(language) < 0) out.languages.push(language);
+        });
+      }
     } else if (/SUBTITLES/i.test(type) && uri) {
       const label = name || lang || '';
       const url = util.resolveUrl(masterUrl, uri.replace(/&amp;/gi, '&'));
       if (/^https?:\/\//i.test(url) && !tracks[url]) {
         tracks[url] = true;
-        out.subtitles.push({ url: url, lang: lang, label: label });
+        out.subtitles.push({ url: url, lang: util.languageNames(label)[0] || lang, label: label });
       }
     }
   }

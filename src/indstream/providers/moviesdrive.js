@@ -4,6 +4,7 @@ const http = require('../http');
 const util = require('../util');
 const tmdb = require('../tmdb');
 const filehost = require('../filehost');
+const streamProbe = require('../probe');
 
 const SEEDS = [
   'https://new5.moviesdrive.cyou',
@@ -14,6 +15,7 @@ const SEEDS = [
 const HEAL_TTL_MS = 60 * 60 * 1000;
 const FLOOR = 720;
 const ARCHIVE_RE = /\/archive\/\d+/i;
+const GRAPH_RE = /workers\.dev/i;
 const HUB_RE = /hubcloud\.[a-z]/i;
 const SEASON_RE = /\bseason\s*0*(\d{1,2})(?:\s*[-–]\s*0*(\d{1,2}))?/i;
 const ZIP_RE = /\b(?:zip|batch|complete|season\s*pack)\b/i;
@@ -31,7 +33,7 @@ module.exports = {
   toggle: {
     key: 'sourceMoviesdrive',
     label: 'MoviesDrive',
-    description: 'Hindi-English releases resolved through HubCloud and Pixeldrain mirrors.',
+    description: 'Hindi-English releases with direct file links.',
   },
 
   async resolve(ctx) {
@@ -49,12 +51,23 @@ module.exports = {
     if (type === 'tv' && (season <= 0 || episode <= 0)) return [];
     const deadline = ctx.deadline || (Date.now() + (Number(ctx.timeoutMs) || 10000));
 
-    const search = await searchSite(net, title, deadline);
+    let search = await searchSite(net, title, deadline);
     if (!search || !search.cards.length) {
       ctx.log('moviesdrive: no search results');
       return [];
     }
-    const ranked = rankCards(search.cards, title, year, type, season).slice(0, 3);
+    let ranked = rankCards(search.cards, title, year, type, season).slice(0, 3);
+    const originalTitle = meta && meta.originalTitle ? String(meta.originalTitle) : '';
+    if (!ranked.length && originalTitle && originalTitle !== title && Date.now() <= deadline) {
+      const alt = await searchSite(net, originalTitle, deadline);
+      if (alt && alt.cards.length) {
+        const altRanked = rankCards(alt.cards, originalTitle, year, type, season).slice(0, 3);
+        if (altRanked.length) {
+          search = alt;
+          ranked = altRanked;
+        }
+      }
+    }
     if (!ranked.length) return [];
 
     const out = [];
@@ -81,6 +94,7 @@ module.exports = {
             heading: group.heading,
             label: group.label,
             archive: group.archive,
+            graph: !!group.graph,
             height: height,
             season: seasonInHeading(group.heading, season),
           };
@@ -102,22 +116,30 @@ module.exports = {
       const flat = [];
       pages.forEach(function (page) {
         if (!page.text) return;
-        archiveItems(page.text, type, season, episode).forEach(function (item) {
+        let items = archiveItems(page.text, type, season, episode);
+        if (!items.length && page.group.graph) items = graphItems(page.text, page.group, type, season, episode);
+        items.forEach(function (item) {
           flat.push({ item: item, group: page.group });
         });
       });
-      const fileLists = await http.parallelMap(flat, 3, function (entry) {
+      const fileLists = await http.parallelMap(flat, 6, function (entry) {
         if (Date.now() > deadline) return [];
         return resolveLinks(net, entry.item.links, entry.group.archive, deadline);
       });
       flat.forEach(function (entry, index) {
+        const before = out.length;
         (fileLists[index] || []).forEach(function (file) {
+          if (out.length > before) return;
           emit(out, seen, file, entry.item, entry.group, postTitle, card.url);
         });
       });
-      if (out.length >= 6) break;
+      if (out.length >= 10) break;
     }
-    return out;
+    return streamProbe.filterStreams(net, out, {
+      hosts: /googleusercontent|r2\.cloudflarestorage|storage\.googleapis/i,
+      timeoutMs: 2500,
+      deadline: deadline,
+    });
   },
 };
 
@@ -199,10 +221,36 @@ function postGroups(text) {
   return groupTokens(text)
     .map(function (group) {
       const anchor = group.anchors.find(function (item) { return ARCHIVE_RE.test(item.href); });
-      if (!anchor) return null;
-      return { heading: group.heading, label: anchor.text, archive: anchor.href };
+      if (anchor) return { heading: group.heading, label: anchor.text, archive: anchor.href, graph: false };
+      const graph = group.anchors.find(function (item) { return GRAPH_RE.test(item.href); });
+      if (graph) return { heading: group.heading, label: graph.text, archive: graph.href, graph: true };
+      return null;
     })
     .filter(Boolean);
+}
+
+function graphItems(text, group, type, season, episode) {
+  const items = archiveItems(text, type, season, episode);
+  if (items.length) return items;
+  if (type === 'tv' && !util.episodeMatches(group.heading, season, episode) &&
+      /\bS\d{1,2}E\d{1,3}\b/i.test(group.heading)) return [];
+  const links = [];
+  const seen = {};
+  const re = /https?:\/\/[^\s"'<>]*hubcloud\.[a-z][^\s"'<>]*/gi;
+  let match;
+  while ((match = re.exec(String(text || '')))) {
+    const href = util.decodeEntities(match[0].replace(/&amp;/gi, '&'));
+    if (seen[href]) continue;
+    seen[href] = true;
+    links.push({ href: href, text: '' });
+  }
+  if (!links.length) return [];
+  return [{
+    heading: group.heading,
+    height: group.height || 0,
+    size: util.normalizeSizeToken(group.label) || util.normalizeSizeToken(group.heading),
+    links: links,
+  }];
 }
 
 function archiveItems(text, type, season, episode) {
@@ -236,7 +284,7 @@ async function resolveLinks(net, links, referer, deadline) {
   });
   for (let i = 0; i < ordered.length; i += 1) {
     if (Date.now() > deadline) break;
-    const files = await filehost.hubDriveFiles(ordered[i].href, referer, net);
+    const files = await filehost.hubDriveFiles(ordered[i].href, referer, net, 0, null, { deadline: deadline });
     const usable = (files || []).filter(usableFile);
     if (usable.length) return usable;
   }
@@ -246,23 +294,26 @@ async function resolveLinks(net, links, referer, deadline) {
 function usableFile(file) {
   const url = String((file && file.url) || '');
   if (!/^https?:\/\//i.test(url)) return false;
+  let host = '';
+  try { host = new URL(url).hostname; } catch (error) { return false; }
+  if (/(?:^|\.)transfer\.it$/i.test(host)) return false;
   if (/workers\.dev/i.test(url)) return false;
   if (/\bgpdl\d*\./i.test(url)) return false;
   if (/hubcloud|hubdrive/i.test(url)) return false;
+  if (/testzip\.php/i.test(url)) return false;
   if (ARCHIVE_FILE_RE.test(url)) return false;
   return true;
 }
 
 function emit(out, seen, file, item, group, postTitle, pageUrl) {
   const url = String(file.url);
-  if (seen[url]) return;
-  seen[url] = true;
   const height = util.parseHeight(file.quality) || item.height || group.height || util.parseHeight(url);
   if (util.isKnownBelowFloor(height, FLOOR)) return;
+  if (seen[url]) return;
+  seen[url] = true;
   const language = util.languageLabel(file.language) ||
     util.languageLabel(item.heading) ||
     util.languageLabel(group.heading) ||
-    util.languageLabel(postTitle) ||
     '';
   out.push({
     provider: module.exports.name,
@@ -271,9 +322,9 @@ function emit(out, seen, file, item, group, postTitle, pageUrl) {
     quality: util.qualityLabel(height),
     height: height,
     language: language,
-    size: item.size || group.size || '',
+    size: item.size || '',
     title: (module.exports.name + ' ' + util.qualityLabel(height)).trim(),
-    releaseText: (postTitle + ' ' + item.heading).trim().slice(0, 300),
+    releaseText: String(item.heading || '').trim().slice(0, 300),
     headers: { Referer: pageUrl, 'User-Agent': http.DEFAULT_UA },
   });
 }
@@ -330,4 +381,6 @@ module.exports._test = {
   postGroups: postGroups,
   archiveItems: archiveItems,
   groupTokens: groupTokens,
+  graphItems: graphItems,
+  usableFile: usableFile,
 };

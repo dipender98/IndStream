@@ -32,11 +32,23 @@ function race(providers, context, normalize) {
     });
     const overallMs = Math.min(OVERALL_MAX_MS, Math.max.apply(null, caps) + 9000);
     const overallTimer = setTimeout(finish, overallMs);
+    const startedAtAll = Date.now();
+    let lastSettleAt = startedAtAll;
+    // Stop waiting on stragglers once plenty of streams have landed and the
+    // remaining providers have gone quiet; status probes need every settle.
+    const earlyFinish = !context.onProviderResult;
+    const earlyTimer = earlyFinish ? setInterval(function () {
+      if (finished) return;
+      const now = Date.now();
+      if (now - startedAtAll >= 3000 && collected.length >= 10 && now - lastSettleAt >= 1000) finish();
+    }, 200) : null;
+    if (earlyTimer && typeof earlyTimer.unref === 'function') earlyTimer.unref();
 
     function finish() {
       if (finished) return;
       finished = true;
       clearTimeout(overallTimer);
+      if (earlyTimer) clearInterval(earlyTimer);
       guards.forEach(function (guard) {
         if (guard && typeof guard.cancel === 'function') guard.cancel();
       });
@@ -111,6 +123,7 @@ function race(providers, context, normalize) {
         if (normalized.length) {
           Array.prototype.push.apply(collected, normalized);
         }
+        lastSettleAt = Date.now();
         settle();
       });
     });

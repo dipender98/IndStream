@@ -399,7 +399,7 @@ function rot13(value) {
 }
 
 const QUALITY_RE = /\b(2160p|1440p|1080p|720p|480p|4k)\b/i;
-const SIZE_RE = /\d+(?:\.\d+)?\s?(?:GB|MB)/i;
+const SIZE_RE = /\d+(?:\.\d+)?\s?(?:GB|MB)\b/i;
 
 function qualityText(value) {
   const match = String(value == null ? '' : value).match(QUALITY_RE);

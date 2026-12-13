@@ -23,29 +23,33 @@ module.exports = {
 
   async resolve(ctx) {
     const net = ctx.http || http;
-    const meta = await tmdb.awaitMeta(ctx, 800);
-    const title = meta && (meta.title || meta.originalTitle) ? String(meta.title || meta.originalTitle) : '';
-    if (!title) {
+    const meta = await tmdb.awaitMeta(ctx, 2000);
+    const titles = [meta && meta.title, meta && meta.originalTitle]
+      .filter(Boolean).map(String)
+      .filter(function (value, index, arr) { return arr.indexOf(value) === index; });
+    if (!titles.length) {
       ctx.log('toonix: missing title, skipping');
       return [];
     }
+    const title = titles[0];
     const movie = ctx.type === 'movie';
     const deadline = Number(ctx.deadline) || 0;
     const opts = { timeoutMs: Math.min(Number(ctx.timeoutMs) || 8000, 8000), deadline: deadline, headers: HEADERS };
+    const alive = function () { return !deadline || Date.now() < deadline; };
 
-    const searchHtml = await net.getText(BASE + '/search?q=' + encodeURIComponent(title), opts);
-    const cards = parseSearch(searchHtml);
-    if (!cards.length) return [];
-
-    const hit = pickCard(cards, title, movie);
-    if (!hit) return [];
+    let hit = null;
+    for (let ti = 0; ti < titles.length && !hit && alive(); ti += 1) {
+      const searchHtml = await net.getText(BASE + '/search?q=' + encodeURIComponent(titles[ti]), opts);
+      hit = pickCard(parseSearch(searchHtml), titles[ti], movie);
+    }
+    if (!hit || !alive()) return [];
 
     const slug = hit.href.replace(BASE, '').replace(/\/+$/, '');
     const pageUrl = movie
       ? BASE + '/watch/' + slug.split('/').pop()
       : BASE + slug + '/' + (Number(ctx.season) || 1) + '/' + (Number(ctx.episode) || 1);
     const page = await net.getText(pageUrl, opts);
-    if (!page) return [];
+    if (!page || !alive()) return [];
 
     return extract(net, page, title, deadline);
   },
@@ -196,9 +200,18 @@ async function extract(net, html, title, deadline) {
   if (legacy && legacy[1] && legacy[1].indexOf('http') === 0) add(legacy[1], '', 0);
 
   const servers = extractServers(flight);
-  const hydraxLinks = await http.parallelMap(servers, 3, function (server) {
+  const hydraxOrdinal = [];
+  let hydraxCount = 0;
+  servers.forEach(function (server, index) {
+    if (String((server && server.src) || '').indexOf('/api/hydrax/') >= 0) {
+      hydraxOrdinal[index] = hydraxCount;
+      hydraxCount += 1;
+    }
+  });
+  const hydraxLinks = await http.parallelMap(servers, 3, function (server, index) {
     const src = String((server && server.src) || '').trim();
     if (src.indexOf('/api/hydrax/') < 0) return null;
+    if (hydraxOrdinal[index] > 2) return null;
     if (deadline && Date.now() > deadline) return null;
     return resolveHydrax(net, src, deadline);
   });
@@ -210,7 +223,9 @@ async function extract(net, html, title, deadline) {
       const links = hydraxLinks[i] || [];
       for (let j = 0; j < links.length; j += 1) {
         const link = links[j];
-        const playable = link.url.indexOf('&filename=') >= 0 ? link.url : (link.url + '&filename=video.mp4');
+        const playable = /[?&]filename=/.test(link.url)
+          ? link.url
+          : link.url + (link.url.indexOf('?') >= 0 ? '&' : '?') + 'filename=video.mp4';
         add(playable, key === 'ad-hx' ? 'Server 2' : key, qualityFromLabel(link.label, playable));
       }
       continue;
@@ -235,5 +250,32 @@ async function extract(net, html, title, deadline) {
     let m;
     while ((m = re.exec(flight)) && out.length < 6) add(m[0], '', 0);
   }
-  return out;
+
+  const verified = await http.parallelMap(out, 6, async function (stream) {
+    if (stream.height) return stream;
+    if (stream.type !== 'hls') return null;
+    if (deadline && Date.now() >= deadline) return null;
+    let text = '';
+    try {
+      text = await net.getText(stream.url, { timeoutMs: 2000, deadline: deadline, maxBytes: 2097152, headers: HEADERS });
+    } catch (error) {
+      return null;
+    }
+    if (!text || text.trimStart().indexOf('#EXTM3U') !== 0) return null;
+    const parsed = util.parseHlsMaster(text);
+    const height = Number(parsed.height) || 0;
+    if (!height || util.isKnownBelowFloor(height, 720)) return null;
+    stream.height = height;
+    stream.quality = util.qualityLabel(height);
+    if (!stream.language && parsed.languages.length) stream.language = parsed.languages.join(', ');
+    return stream;
+  });
+  const seenDisplay = {};
+  return verified.filter(function (stream) {
+    if (!stream) return false;
+    const key = stream.height + '|' + (stream.language || '');
+    if (seenDisplay[key]) return false;
+    seenDisplay[key] = true;
+    return true;
+  });
 }

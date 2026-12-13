@@ -83,7 +83,10 @@ function hubFileButtons(pageHtml) {
     if (pxl && a.attrs && a.attrs.id === 'pxl-1') url = pxl;
     if (url.indexOf('http') !== 0) return;
     if (isArchiveUrl(url)) return;
-    if (/facebook\.|twitter\.|t\.me|\/tg\/|pixel\.|\/admin/.test(url)) return;
+    if (/facebook\.|twitter\.|t\.me|\/tg\/|pixel\.|\/admin|testzip\.php/.test(url)) return;
+    let host = '';
+    try { host = new URL(url).hostname; } catch (error) { return; }
+    if (/(?:^|\.)transfer\.it$/i.test(host)) return;
     if (GPDL_DEAD_RE.test(url)) return;
     const pixel = url.match(PIXELDRAIN_SHORT_RE);
     if (pixel) url = url.replace('/u/' + pixel[1], '/api/file/' + pixel[1]);
@@ -95,15 +98,16 @@ function hubFileButtons(pageHtml) {
   return out;
 }
 
-async function hubDriveFiles(driveUrl, referer, client, depth, seen) {
+async function hubDriveFiles(driveUrl, referer, client, depth, seen, opts) {
   const net = client || http;
+  const options = opts || {};
   const url = String(driveUrl || '');
   const level = depth || 0;
   const history = seen || new Set();
   if (!url || history.has(url) || level > 5) return [];
   history.add(url);
   if (/hubdrive\.|hubcdn\./i.test(url)) {
-    const index = await net.getText(url, { timeoutMs: 10000, headers: { Referer: referer } });
+    const index = await net.getText(url, { timeoutMs: Number(options.timeoutMs) || 10000, deadline: options.deadline, headers: { Referer: referer } });
     if (!index) return [];
     const reurl = (index.match(REURL_VAR_RE) || [])[1];
     if (reurl) {
@@ -114,10 +118,10 @@ async function hubDriveFiles(driveUrl, referer, client, depth, seen) {
       }
     }
     const next = (index.match(HUB_DRIVE_NEXT_RE) || [])[0];
-    return next ? hubDriveFiles(next, url, net, level + 1, history) : [];
+    return next ? hubDriveFiles(next, url, net, level + 1, history, options) : [];
   }
 
-  const page = await net.getText(url, { timeoutMs: 10000, headers: { Referer: referer } });
+  const page = await net.getText(url, { timeoutMs: Number(options.timeoutMs) || 10000, deadline: options.deadline, headers: { Referer: referer } });
   if (!page) return [];
   const google = googleVideoLink(page, url);
   if (google) return [{ url: google, quality: util.qualityText(page), language: '' }];
@@ -127,7 +131,7 @@ async function hubDriveFiles(driveUrl, referer, client, depth, seen) {
   if (!tokenAbs && !tokenRel) return [];
   const origin = util.originOf(url);
   const tokenUrl = tokenAbs || origin + '/' + tokenRel;
-  const tokenPage = await net.getText(tokenUrl, { timeoutMs: 10000, headers: { Referer: url } });
+  const tokenPage = await net.getText(tokenUrl, { timeoutMs: Number(options.timeoutMs) || 10000, deadline: options.deadline, headers: { Referer: url } });
   if (!tokenPage) return [];
   return hubFileButtons(tokenPage).slice(0, 4);
 }

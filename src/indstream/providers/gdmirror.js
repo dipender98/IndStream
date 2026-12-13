@@ -4,8 +4,9 @@ const http = require('../http');
 const util = require('../util');
 const tmdb = require('../tmdb');
 
-const API = 'https://streams.iqsmartgames.com';
-const PLAYER = 'https://pro.iqsmartgames.com';
+const API = 'https://streams.theneozen.com';
+const PLAYER = 'https://pro.theneozen.com';
+const EMBED_HOSTS = [API, 'https://streams.iqsmartgames.com'];
 const KEY = 'e11a7debaaa4f5d25b671706ffe4d2acb56efbd4';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36';
 const REFERER = PLAYER + '/';
@@ -36,17 +37,23 @@ module.exports = {
       return [];
     }
     const deadline = ctx.deadline || Date.now() + (Number(ctx.timeoutMs) || 12000);
-    const embedPath = type === 'tv'
-      ? '/embed/tv/' + id + '/' + season + '/' + episode
-      : '/embed/movie/' + id;
     const pageHeaders = { Referer: REFERER, 'User-Agent': UA, Accept: 'text/html,*/*;q=0.8' };
     const apiHeaders = { Referer: REFERER, 'User-Agent': UA, Accept: 'application/json, text/plain, */*' };
-    const page = await net.getText(API + embedPath + '?key=' + KEY, {
-      timeoutMs: 5000,
-      deadline: deadline,
-      maxBytes: 262144,
-      headers: pageHeaders,
-    });
+    const movieId = type === 'movie' && ctx.imdbId ? String(ctx.imdbId) : id;
+    const embedFor = function (host) {
+      return type === 'movie'
+        ? host + '/embed/movie/' + movieId + '?key=' + KEY + '#'
+        : host + '/embed/tv/' + id + '/' + season + '/' + episode + '?key=' + KEY + '#';
+    };
+    let page = '';
+    for (let hi = 0; hi < EMBED_HOSTS.length && !page && Date.now() <= deadline; hi += 1) {
+      page = await net.getText(embedFor(EMBED_HOSTS[hi]), {
+        timeoutMs: 5000,
+        deadline: deadline,
+        maxBytes: 262144,
+        headers: pageHeaders,
+      });
+    }
     const vars = varsOf(page, id, type, season, episode);
     const root = await net.getJson(apiUrlOf(vars), {
       timeoutMs: 6000,
@@ -60,7 +67,7 @@ module.exports = {
       return [];
     }
     const groups = await http.parallelMap(files, 2, function (file) {
-      return resolveFile(net, file, vars, deadline, pageHeaders);
+      return resolveFile(net, file, vars, deadline, pageHeaders, type === 'tv' ? { season: season, episode: episode } : null);
     });
     const out = [];
     const seen = {};
@@ -71,7 +78,6 @@ module.exports = {
         out.push(stream);
       });
     });
-    if (out.length && out.some(function (s) { return s.language; })) await tmdb.awaitMeta(ctx, 400);
     return out;
   },
 };
@@ -99,7 +105,7 @@ function apiUrlOf(v) {
   return v.api + '/mymovieapi?' + v.idType + '=' + enc(v.id) + '&key=' + key;
 }
 
-async function resolveFile(net, file, vars, deadline, pageHeaders) {
+async function resolveFile(net, file, vars, deadline, pageHeaders, wanted) {
   const host = String(vars.player).replace(/^https?:\/\//i, '').replace(/\/+$/, '');
   const body = 'sid=' + encodeURIComponent(file.slug) + '&UserFavSite=&currentDomain=' + encodeURIComponent(host);
   const root = await net.getJson(vars.player + '/embedhelper2.php', {
@@ -139,13 +145,18 @@ async function resolveFile(net, file, vars, deadline, pageHeaders) {
     'User-Agent': UA,
   };
   const probes = await http.parallelMap(candidates.slice(0, 6), 6, function (candidate) {
-    return probe(net, candidate, playback, deadline, file.name);
+    return probe(net, candidate, playback, deadline, file.name, wanted);
   });
   return probes.filter(Boolean).sort(function (a, b) { return a.ms - b.ms; })
-    .slice(0, 2).map(function (p) { return p.stream; });
+    .slice(0, 2).map(function (p) {
+      p.stream.provider = module.exports.name + ' (' + (p.site || 'mirror') + ')';
+      return p.stream;
+    });
 }
 
-async function probe(net, candidate, playback, deadline, fileName) {
+async function probe(net, candidate, playback, deadline, fileName, wanted) {
+  if (wanted && /\bS\d{1,2}E\d{1,3}\b/i.test(String(fileName || '')) &&
+      !util.episodeMatches(fileName, wanted.season, wanted.episode)) return null;
   const started = Date.now();
   const master = await net.getText(candidate.url, {
     timeoutMs: 5000,
@@ -157,9 +168,22 @@ async function probe(net, candidate, playback, deadline, fileName) {
   const parsed = util.parseHlsMaster(master);
   const height = Number(parsed.height) || 0;
   if (!height || util.isKnownBelowFloor(height, FLOOR)) return null;
-  const line = firstMediaLine(master);
-  const segment = line ? absolute(candidate.url, line) : '';
-  if (!segment || isImageUrl(segment)) return null;
+  const first = firstMediaLine(master);
+  if (!first) return null;
+  let segment = absolute(candidate.url, first);
+  if (looksManifest(segment)) {
+    const child = await net.getText(segment, {
+      timeoutMs: 5000,
+      deadline: deadline,
+      maxBytes: 262144,
+      headers: playback,
+    });
+    if (!child) return null;
+    const segLine = firstVideoLine(child);
+    if (!segLine) return null;
+    segment = absolute(segment, segLine);
+  }
+  if (!segment || isAdOrImage(segment)) return null;
   const res = await net.request(segment, {
     timeoutMs: 4000,
     deadline: deadline,
@@ -171,6 +195,7 @@ async function probe(net, candidate, playback, deadline, fileName) {
   if (!res.ok || /^(?:image\/|text\/html|application\/json)/i.test(type)) return null;
   return {
     ms: Date.now() - started,
+    site: candidate.site || '',
     stream: {
       provider: module.exports.name,
       url: candidate.url,
@@ -308,6 +333,27 @@ function isImageUrl(url) {
   return /\.(?:jpe?g|png|gif|webp|svg)(?:[?#]|$)/i.test(String(url || ''));
 }
 
+const AD_MARKER_RE = /(tiktokcdn\.com|ad-site|tplv-|\.woff2(?:[?#]|$)|dailytechdiscovery\.cyou)/i;
+
+function isAdOrImage(url) {
+  return isImageUrl(url) || AD_MARKER_RE.test(String(url || ''));
+}
+
+function looksManifest(url) {
+  const clean = String(url || '').split('?')[0].split('#')[0].toLowerCase();
+  if (/\.(?:m3u8|mpd|txt)$/.test(clean)) return true;
+  return clean.indexOf('/m/') >= 0 && clean.split('/').pop().indexOf('.') < 0;
+}
+
+function firstVideoLine(text) {
+  const lines = String(text == null ? '' : text).split(/\r?\n/);
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i].trim();
+    if (line && line.charAt(0) !== '#' && !isAdOrImage(line)) return line;
+  }
+  return '';
+}
+
 function languageOf(parsed, fileName) {
   if (parsed && Array.isArray(parsed.languages) && parsed.languages.length) return parsed.languages.join(', ');
   return util.languageLabel(fileName) || '';
@@ -322,6 +368,8 @@ module.exports._test = {
   mirrorsOf: mirrorsOf,
   filesOf: filesOf,
   firstMediaLine: firstMediaLine,
+  firstVideoLine: firstVideoLine,
+  looksManifest: looksManifest,
   absolute: absolute,
   languageOf: languageOf,
 };

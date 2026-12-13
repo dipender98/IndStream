@@ -280,6 +280,36 @@ function postText(url, body, options) {
 
 // HTTP/2 client used by hosts that reject HTTP/1.1 requests. It sends only the
 // caller's headers (a stock browser UA can be the trigger for a 403).
+const h2Sessions = new Map();
+
+function h2SessionFor(origin) {
+  const hit = h2Sessions.get(origin);
+  if (hit && !hit.session.destroyed && Date.now() - hit.usedAt < 120000) {
+    hit.usedAt = Date.now();
+    return hit.session;
+  }
+  if (hit) {
+    try { hit.session.destroy(); } catch (error) { /* ignore */ }
+    h2Sessions.delete(origin);
+  }
+  while (h2Sessions.size >= 32) {
+    const oldest = h2Sessions.keys().next().value;
+    const entry = h2Sessions.get(oldest);
+    h2Sessions.delete(oldest);
+    try { entry.session.destroy(); } catch (error) { /* ignore */ }
+  }
+  const session = http2.connect(origin);
+  if (typeof session.unref === 'function') session.unref();
+  const entry = { session: session, usedAt: Date.now() };
+  h2Sessions.set(origin, entry);
+  const evict = function () {
+    if (h2Sessions.get(origin) === entry) h2Sessions.delete(origin);
+  };
+  session.on('error', evict);
+  session.on('close', evict);
+  return session;
+}
+
 function requestH2Once(url, options) {
   const opts = options || {};
   return new Promise(function (resolve) {
@@ -307,7 +337,7 @@ function requestH2Once(url, options) {
 
     let session;
     try {
-      session = http2.connect(parsed.origin);
+      session = h2SessionFor(parsed.origin);
     } catch (error) {
       resolve(failure(url, error && error.message ? error.message : 'connect failed'));
       return;
@@ -327,20 +357,25 @@ function requestH2Once(url, options) {
       finish(failure(url, 'timeout'));
     }, Math.max(1, Number(opts.timeoutMs) || 12000));
 
+    const onSessionError = function (error) {
+      finish(failure(url, error && error.message ? error.message : 'http2 error'));
+    };
+
     function finish(value) {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (typeof session.removeListener === 'function') session.removeListener('error', onSessionError);
       if (opts.signal && typeof opts.signal.removeEventListener === 'function') {
         opts.signal.removeEventListener('abort', onAbort);
       }
-      try { session.destroy(); } catch (error) { /* ignore */ }
+      if (!value.ok) {
+        try { session.destroy(); } catch (error) { /* ignore */ }
+      }
       resolve(value);
     }
 
-    session.on('error', function (error) {
-      finish(failure(url, error && error.message ? error.message : 'http2 error'));
-    });
+    session.on('error', onSessionError);
 
     if (opts.signal) {
       if (opts.signal.aborted) {

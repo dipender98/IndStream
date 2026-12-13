@@ -11,7 +11,6 @@ const SEEDS = [
   'https://vegamovies.latino',
   'https://new1.vegamovies.lease',
 ];
-const INTENT_KEY = 'res_index_probe';
 const INTENT = 'bahubali';
 const PROROBE = '/ts-search.php?q=' + encodeURIComponent(INTENT) + '&page=1';
 const HEAL_TTL_MS = 60 * 60 * 1000;
@@ -25,7 +24,6 @@ const VCLOUD_RE = /https?:\/\/vcloud\.[a-z]{2,10}\/[A-Za-z0-9_\-]{6,}/gi;
 const GATEWAY_RE = /^https?:\/\/(?:nexdrive\.[a-z]{2,10}\/genxfm|gdflix\.[a-z]{2,10}\/|filepress\.[a-z]{2,10}\/|fastdl\.[a-z]{2,10}\/embed(?:\.php)?\?download=|vcloud\.[a-z]{2,10}\/[A-Za-z0-9_\-]{6,})/i;
 const GATEWAY_LIMIT = 24;
 const DIRECT_RE = /https?:\/\/video-downloads\.googleusercontent\.com\/[^"'\s<>]+/;
-const R2_RE = /https?:\/\/[^"'\s<>]*r2\.cloudflarestorage\.com\/[^"'\s<>]*/gi;
 const REURL_RE = /dl\.php\?link=(https?:\/\/[^"'\s<>&]+)/;
 const GDRIVE_RE = /https?:\/\/video-downloads\.googleusercontent\.com\/\S+/;
 const PIXELDRAIN_RE = /(https?:\/\/pixeldrain\.[a-z]{2,10})\/(?:u\/)?([A-Za-z0-9]+)/i;
@@ -35,7 +33,7 @@ const DOWNLOAD_BTN_RE = /<a\b[\s\S]*?href="([^"]+)"[\s\S]*?<button\b[^>]*class="
 
 let healedBase = 0;
 let healedAt = 0;
-let healedByWalk = null;
+let healedCheckedAt = 0;
 
 module.exports = {
   id: 'vegamovies',
@@ -78,19 +76,25 @@ module.exports = {
     const hits = parseSearchHits(json, base);
     if (!hits.length) return [];
 
-    let ranked = rankSearch(hits, title, meta && meta.year, type);
+    let ranked = rankSearch(hits, title, meta && meta.year, type, season);
+    if (!ranked.length && meta.originalTitle && meta.originalTitle !== title && Date.now() <= deadline) {
+      const altJson = await net.getJson(base + '/ts-search.php?q=' + encodeURIComponent(meta.originalTitle) + '&page=1', {
+        timeoutMs: 12000,
+        headers: { Referer: base + '/', 'User-Agent': http.DEFAULT_UA, Accept: 'application/json' },
+      });
+      ranked = rankSearch(parseSearchHits(altJson, base), meta.originalTitle, meta.year, type, season);
+    }
     if (!ranked.length && Date.now() <= deadline) {
       const page2 = await net.getJson(base + '/ts-search.php?q=' + encTitle + '&page=2', {
         timeoutMs: 12000,
         headers: { Referer: base + '/', 'User-Agent': http.DEFAULT_UA, Accept: 'application/json' },
       });
-      ranked = rankSearch(parseSearchHits(page2, base), title, meta && meta.year, type);
+      ranked = rankSearch(parseSearchHits(page2, base), title, meta && meta.year, type, season);
     }
     if (!ranked.length) return [];
 
     const out = [];
     const seen = {};
-    const linksPageCache = {};
     const posts = await http.parallelMap(ranked, 3, function (hit) {
       if (Date.now() > deadline) return '';
       return net.getText(hit.url, {
@@ -106,6 +110,7 @@ module.exports = {
       const postTitle = ((post.match(OG_TITLE_RE) || post.match(HTML_TITLE_RE) || [])[1] || ranked[i].title).trim();
       const groups = extractDownloadGroups(post)
         .filter(function (g) { return heightOf(g.heading) >= FLOOR; })
+        .filter(function (g) { return type !== 'tv' || tvGroupFits(g.heading, season, episode); })
         .sort(function (a, b) { return heightOf(b.heading) - heightOf(a.heading); });
       if (!groups.length) continue;
       const audio = languageFrom(postTitle).concat(groupAudio(groups.map(function (g) { return g.heading; })));
@@ -117,37 +122,35 @@ module.exports = {
           jobs.push({ group: group, gateway: gateway });
         });
       });
+      const wanted = type === 'tv' ? { season: season, episode: episode } : null;
       const results = await http.parallelMap(jobs, GATEWAY_LIMIT, function (job) {
-        return resolveGateway(net, job.gateway, postUrl, deadline);
+        return resolveGateway(net, job.gateway, postUrl, deadline, wanted);
       });
-      for (let j = 0; j < jobs.length; j += 1) {
-        const group = jobs[j].group;
-        const directs = results[j] || [];
+      const candidates = [];
+      jobs.forEach(function (job, j) {
+        (results[j] || []).forEach(function (url) {
+          candidates.push({ group: job.group, url: url });
+        });
+      });
+      // One heading lists one file; its gateways are mirrors of it, so keep
+      // only the first playable direct per group instead of every mirror.
+      const picks = await dropBadPicks(net, groupPicks(candidates, seen), base + '/', deadline, wanted);
+      picks.forEach(function (pick) {
+        const group = pick.group;
         const h = heightOf(group.heading);
-        const size = util.normalizeSizeToken(group.heading);
-        const langLabel = groupAudioLabel(group.heading, audioOut);
-        for (let d = 0; d < directs.length; d += 1) {
-          const direct = directs[d];
-          if (filehost.isArchiveUrl(direct)) continue;
-          const key = direct.split('?')[0].split('/').slice(-1)[0];
-          if (seen[key]) continue;
-          seen[key] = true;
-          const qText = group.heading.match(/(2160p|1440p|1080p|720p|480p|4k|2k)/i);
-          const q = qText ? (qText[1].toLowerCase() === '4k' ? '4K' : qText[1].toLowerCase()) : '';
-          out.push({
-            provider: module.exports.name,
-            url: direct,
-            type: 'mp4',
-            quality: util.qualityLabel(h),
-            height: h,
-            language: langLabel,
-            size: size,
-            title: (module.exports.name + ' ' + (q || util.qualityLabel(h))).trim(),
-            releaseText: String(postTitle).slice(0, 160),
-            headers: { Referer: base + '/', 'User-Agent': http.DEFAULT_UA },
-          });
-        }
-      }
+        out.push({
+          provider: module.exports.name,
+          url: pick.url,
+          type: 'mp4',
+          quality: util.qualityLabel(h),
+          height: h,
+          language: groupAudioLabel(group.heading, audioOut),
+          size: util.normalizeSizeToken(group.heading),
+          title: (module.exports.name + ' ' + util.qualityLabel(h)).trim(),
+          releaseText: String(postTitle).slice(0, 160),
+          headers: { Referer: base + '/', 'User-Agent': http.DEFAULT_UA },
+        });
+      });
       if (out.length) break;
     }
     return out;
@@ -208,10 +211,21 @@ async function remoteSeed(net, deadline) {
 }
 
 async function resolveBase(net, deadline) {
-  if (healedBase && Date.now() - healedAt < HEAL_TTL_MS) return healedBase;
   if (Date.now() > deadline) return '';
   const budget = deadline - Date.now();
   const timeoutMs = Number.isFinite(budget) ? Math.max(600, Math.min(12000, budget)) : 12000;
+  if (healedBase && Date.now() - healedAt < HEAL_TTL_MS) {
+    if (Date.now() - healedCheckedAt < 60000) return healedBase;
+    const probe = await probeSeed(net, healedBase, Math.min(3000, timeoutMs));
+    healedCheckedAt = Date.now();
+    if (probe) {
+      healedBase = probe.base;
+      healedAt = Date.now();
+      return healedBase;
+    }
+    healedBase = 0;
+    healedAt = 0;
+  }
   let hit = await raceSeeds(net, SEEDS, timeoutMs);
   if (!hit && Date.now() <= deadline) {
     const extra = [];
@@ -233,6 +247,7 @@ async function resolveBase(net, deadline) {
   if (!hit) return '';
   healedBase = hit.base;
   healedAt = Date.now();
+  healedCheckedAt = Date.now();
   return healedBase;
 }
 
@@ -253,7 +268,63 @@ function parseSearchHits(json, base) {
   return out;
 }
 
-function rankSearch(hits, title, year, type) {
+function declaredSeasons(text) {
+  const out = [];
+  const source = String(text || '');
+  let match;
+  const seasonRe = /\bseason\s*(\d{1,2})\s*(?:[-–]\s*(\d{1,2}))?/gi;
+  while ((match = seasonRe.exec(source))) {
+    const first = Number(match[1]);
+    const last = match[2] ? Number(match[2]) : first;
+    for (let s = first; s <= last; s += 1) {
+      if (out.indexOf(s) < 0) out.push(s);
+    }
+  }
+  const sxRe = /\bS(\d{1,2})E\d{1,3}\b/gi;
+  while ((match = sxRe.exec(source))) {
+    const s = Number(match[1]);
+    if (out.indexOf(s) < 0) out.push(s);
+  }
+  return out;
+}
+
+function declaredEpisodes(text) {
+  const out = [];
+  const source = String(text || '');
+  let match;
+  const sxRe = /\bS\d{1,2}E(\d{1,3})\b/gi;
+  while ((match = sxRe.exec(source))) {
+    const n = Number(match[1]);
+    if (out.indexOf(n) < 0) out.push(n);
+  }
+  const listRe = /\bepisodes?[\s:._-]*(\d{1,3})((?:\s*(?:\+|,|&)\s*\d{1,3})*)/gi;
+  while ((match = listRe.exec(source))) {
+    [match[1]].concat((match[2] || '').match(/\d{1,3}/g) || []).forEach(function (x) {
+      const n = Number(x);
+      if (out.indexOf(n) < 0) out.push(n);
+    });
+  }
+  return out;
+}
+
+function tvGroupFits(heading, season, episode) {
+  const h = String(heading || '');
+  if (util.episodeMatches(h, season, episode)) return true;
+  const eps = declaredEpisodes(h);
+  const seasons = declaredSeasons(h);
+  if (eps.length) {
+    return eps.indexOf(episode) >= 0 && (!seasons.length || seasons.indexOf(season) >= 0);
+  }
+  if (seasons.length) {
+    if (seasons.indexOf(season) < 0) return false;
+    if (seasons.length > 1) return false;
+    if (/\bcomplete\b/i.test(h)) return false;
+    return true;
+  }
+  return true;
+}
+
+function rankSearch(hits, title, year, type, season) {
   const wanted = String(title || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').trim();
   const tokens = wanted.split(/\s+/).filter(Boolean);
   const firstToken = tokens.filter(function (tok) {
@@ -262,16 +333,27 @@ function rankSearch(hits, title, year, type) {
   return hits
     .map(function (hit) {
       const t = hit.title.toLowerCase();
-      const matchYear = year && /\((\d{4})\)/.exec(t) ? Number(/\((\d{4})\)/.exec(t)[1]) === Number(year) : false;
+      const haystack = (hit.title + ' ' + (Array.isArray(hit.category) ? hit.category.join(' ') : '')).toLowerCase();
+      const yearHit = year ? new RegExp('\\b' + Number(year) + '\\b').exec(haystack) : null;
+      const matchYear = !!yearHit;
+      const cleanTitle = String(hit.title || '').replace(/^download\s+/i, '').trim();
+      const fits = util.titleFits(title, cleanTitle, year);
+      let seasonTier = 1;
+      if (type === 'tv' && season) {
+        const declared = declaredSeasons(haystack);
+        if (declared.length) seasonTier = declared.indexOf(Number(season)) >= 0 ? 0 : 2;
+      }
       const tokenHits = tokens.filter(function (tok) { return t.indexOf(tok) >= 0; }).length;
       const score = tokens.length ? tokenHits / tokens.length : 0;
-      return { hit: hit, score: score, matchYear: matchYear };
+      return { hit: hit, score: score, matchYear: matchYear, fits: fits, seasonTier: seasonTier };
     })
     .filter(function (r) {
       if (r.score < 0.6) return false;
       return !firstToken || r.hit.title.toLowerCase().indexOf(firstToken) >= 0;
     })
     .sort(function (a, b) {
+      if (a.seasonTier !== b.seasonTier) return a.seasonTier - b.seasonTier;
+      if (a.fits !== b.fits) return a.fits ? -1 : 1;
       if (a.matchYear !== b.matchYear) return a.matchYear ? -1 : 1;
       return b.score - a.score;
     })
@@ -329,9 +411,91 @@ function extractDownloadGroups(documentText) {
   return groups;
 }
 
-async function resolveGateway(net, gatewayUrl, referer, deadline) {
+function groupPicks(candidates, seen) {
+  const registry = seen || {};
+  const done = [];
+  const picks = [];
+  (candidates || []).forEach(function (candidate) {
+    if (!candidate || !candidate.url || done.indexOf(candidate.group) >= 0) return;
+    if (filehost.isArchiveUrl(candidate.url)) return;
+    const key = String(candidate.url).split('?')[0].split('/').slice(-1)[0];
+    if (registry[key]) return;
+    registry[key] = true;
+    done.push(candidate.group);
+    picks.push(candidate);
+  });
+  return picks;
+}
+
+function hasMediaExtension(url) {
+  return /\.(?:mkv|mp4|m3u8|mpd|avi|mov|webm)(?:[?#]|$)/i.test(String(url || ''));
+}
+
+function episodeSection(body, wanted) {
+  const source = String(body || '');
+  const re = /<h[1-6][^>]*>([\s\S]*?)<\/h[1-6]>/gi;
+  const sections = [];
+  let match;
+  while ((match = re.exec(source))) {
+    const text = match[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    const eps = declaredEpisodes(text);
+    if (eps.length) sections.push({ pos: match.index, eps: eps });
+  }
+  if (!sections.length) return null;
+  for (let i = 0; i < sections.length; i += 1) {
+    if (sections[i].eps.indexOf(wanted.episode) >= 0) {
+      const end = i + 1 < sections.length ? sections[i + 1].pos : source.length;
+      return source.slice(sections[i].pos, end);
+    }
+  }
+  return '';
+}
+
+function episodeTagMismatch(text, wanted) {
+  if (!wanted) return false;
+  const m = String(text || '').match(/\bS(\d{1,2})E(\d{1,3})\b/i);
+  if (!m) return false;
+  return Number(m[1]) !== wanted.season || Number(m[2]) !== wanted.episode;
+}
+
+function pageTitleOf(html) {
+  const source = String(html || '');
+  return ((source.match(/<meta\s+property="og:title"\s+content="([^"]+)"/i) || [])[1] ||
+    (source.match(/<title>([^<]+)<\/title>/i) || [])[1] || '');
+}
+
+async function dropBadPicks(net, picks, referer, deadline, wanted) {
+  const named = (picks || []).filter(function (pick) {
+    let decoded = String(pick.url || '');
+    try { decoded = decodeURIComponent(decoded); } catch (error) { /* keep raw */ }
+    return !episodeTagMismatch(decoded.split('?')[0], wanted);
+  });
+  const list = named;
+  const dropped = [];
+  await http.parallelMap(list, 6, async function (pick) {
+    if (hasMediaExtension(pick.url) || Date.now() > deadline) return;
+    if (!wanted && /googleusercontent\.com/i.test(pick.url)) return;
+    try {
+      const res = await net.request(pick.url, {
+        timeoutMs: 4000,
+        deadline: deadline,
+        maxBytes: 4096,
+        truncate: true,
+        headers: { Referer: referer, 'User-Agent': http.DEFAULT_UA, Range: 'bytes=0-1023' },
+      });
+      const body = String((res && res.text) || '');
+      const type = res && res.headers && res.headers.get ? String(res.headers.get('content-type') || '') : '';
+      if (/(?:zip|rar|7z|tar|gzip)/i.test(type) || /^(?:PK\u0003\u0004|Rar!|7z\u00bc\u00af)/.test(body)) {
+        dropped.push(pick);
+      }
+    } catch (error) { /* keep on uncertainty */ }
+  });
+  return list.filter(function (pick) { return dropped.indexOf(pick) < 0; });
+}
+
+async function resolveGateway(net, gatewayUrl, referer, deadline, wanted) {
   if (/^https?:\/\/vcloud\./i.test(String(gatewayUrl || ''))) {
-    return resolveVcloud(net, gatewayUrl, referer, deadline);
+    return resolveVcloud(net, gatewayUrl, referer, deadline, wanted);
   }
   let body = '';
   try {
@@ -341,14 +505,25 @@ async function resolveGateway(net, gatewayUrl, referer, deadline) {
     });
   } catch (e) { return []; }
   if (!body) return [];
+  if (episodeTagMismatch(pageTitleOf(body), wanted)) return [];
+  if (wanted) {
+    const section = episodeSection(body, wanted);
+    if (section === '') return [];
+    if (section) body = section;
+  }
   const jobs = [];
+  const seenEmbed = {};
   (body.match(FASTDL_RE) || []).forEach(function (url) {
+    if (seenEmbed[url]) return;
+    seenEmbed[url] = true;
     jobs.push(function () {
       return resolveFastdl(net, url, gatewayUrl).then(function (direct) { return direct ? [direct] : []; });
     });
   });
   (body.match(VCLOUD_RE) || []).forEach(function (url) {
-    jobs.push(function () { return resolveVcloud(net, url, gatewayUrl, deadline); });
+    if (seenEmbed[url]) return;
+    seenEmbed[url] = true;
+    jobs.push(function () { return resolveVcloud(net, url, gatewayUrl, deadline, wanted); });
   });
   const lists = await http.parallelMap(jobs, GATEWAY_LIMIT, function (job) {
     return Date.now() > deadline ? [] : job();
@@ -375,7 +550,7 @@ async function resolveFastdl(net, embedUrl, referer) {
   return direct ? direct[0] : '';
 }
 
-async function resolveVcloud(net, vcloudUrl, referer, deadline) {
+async function resolveVcloud(net, vcloudUrl, referer, deadline, wanted) {
   let page = '';
   try {
     page = await net.getText(vcloudUrl, {
@@ -383,6 +558,7 @@ async function resolveVcloud(net, vcloudUrl, referer, deadline) {
       headers: { Referer: referer, 'User-Agent': http.DEFAULT_UA },
     });
   } catch (e) { return []; }
+  if (episodeTagMismatch(pageTitleOf(page), wanted)) return [];
   const m = page.match(/var\s+url\s*=\s*atob\s*\(\s*atob\s*\(\s*['"]([A-Za-z0-9+/=]{16,})/);
   if (!m) return [];
   const decode = function (blob) {
@@ -471,4 +647,8 @@ module.exports._test = {
   heightOf: heightOf,
   vcloudLinks: vcloudLinks,
   pixelApi: pixelApi,
+  groupPicks: groupPicks,
+  tvGroupFits: tvGroupFits,
+  declaredSeasons: declaredSeasons,
+  declaredEpisodes: declaredEpisodes,
 };

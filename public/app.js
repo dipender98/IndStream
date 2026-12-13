@@ -14,6 +14,7 @@ const PROVIDERS = [
   { id: 'hianime', name: 'Hianime', mark: 'HI', tags: ['1080p', 'Anime', 'Stream', 'Fast'] },
   { id: 'animeworld', name: 'AnimeWorld', mark: 'AW', tags: ['1080p', 'Anime', 'Multi-Audio', 'Stream'] },
   { id: 'toonix', name: 'Toonix', mark: 'TX', tags: ['1080p', 'Anime', 'Multi-Audio', 'Stream', 'Fast'] },
+  { id: 'play4u', name: 'Play4u', mark: 'P4', tags: ['1080p', 'Multi-Audio', 'Stream', 'Fast'] },
 ];
 
 const QUALITY_TAGS = ['4K', '1080p', '720p'];

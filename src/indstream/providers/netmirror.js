@@ -63,7 +63,7 @@ module.exports = {
       const defaultPromise = fetchEmbedJson(net, BASE + embedPath + etQuery, reqHeaders, deadline);
       const dubs = dubSpecs(await variantsPromise);
       const dubRoots = dubs.length
-        ? await http.parallelMap(dubs, 4, function (d) {
+        ? await http.parallelMap(dubs, Math.min(12, Math.max(4, dubs.length)), function (d) {
             const dubUrl = BASE + embedPath + '&dub=' + encodeURIComponent(d.sid) + '&dubdp=' + encodeURIComponent(d.dp) + etQuery;
             return fetchEmbedJson(net, dubUrl, reqHeaders, deadline).catch(function () { return null; });
           })
@@ -107,7 +107,6 @@ module.exports = {
       s.headers = { Referer: PLAY_REFERER, 'User-Agent': http.DEFAULT_UA };
       out.push(s);
     });
-    if (out.length) await tmdb.awaitMeta(ctx, 400);
     return out;
   },
 };
@@ -170,7 +169,8 @@ async function fetchEmbedToken(net, id, watchPath, reqHeaders, deadline, force) 
     if (Date.now() >= deadline) break;
     let et = '';
     try {
-      et = embedToken(await net.getText(BASE + watchPath, { timeoutMs: 4000, headers: reqHeaders, deadline: deadline }));
+      const tokenTimeout = Math.min(4000, Math.max(700, deadline - Date.now()));
+      et = embedToken(await net.getText(BASE + watchPath, { timeoutMs: tokenTimeout, headers: reqHeaders, deadline: deadline }));
     } catch (error) {
       et = '';
     }
@@ -202,6 +202,7 @@ async function fetchEmbedJson(net, url, reqHeaders, deadline) {
     if (json) {
       last = json;
       if (json.ok === true || json.needToken === true) return json;
+      if (json.noSource === true || json.mode === 'none') return json;
     }
     if (Date.now() >= deadline - 300) break;
     if (attempt < 1) await util.sleep(120 + Math.floor(Math.random() * 260));
@@ -225,9 +226,9 @@ function streamsOf(root, label) {
     const url = String(o.url || '');
     if (url.indexOf('http') !== 0) return;
     const height = Number(o.resolution) || 0;
-    if (height > 0 && height < MIN_HEIGHT) return;
+    if (!height || height < MIN_HEIGHT) return;
     // Declared sizes far below this are preview clips, not the title.
-    const bytes = Number(o.size) || 0;
+    const bytes = util.parseSizeBytes(o.size);
     if (bytes > 0 && bytes < MIN_STREAM_BYTES) return;
     out.push({
       provider: 'NetMirror',
@@ -236,7 +237,7 @@ function streamsOf(root, label) {
       quality: util.qualityLabel(height),
       height: height,
       language: label || '',
-      size: sizeLabel(o.size),
+      size: sizeLabel(bytes),
       title: '',
     });
   });
@@ -246,7 +247,9 @@ function streamsOf(root, label) {
     const alreadyListed = arr.some(function (o) {
       return o && String(o.url || '').split('?')[0] === mp4.split('?')[0];
     });
-    if (!alreadyListed && mp4.indexOf('http') === 0 && !(mp4Height > 0 && mp4Height < MIN_HEIGHT)) {
+    const mp4Bytes = util.parseSizeBytes(root.size);
+    if (!alreadyListed && mp4.indexOf('http') === 0 && mp4Height >= MIN_HEIGHT &&
+        !(mp4Bytes > 0 && mp4Bytes < MIN_STREAM_BYTES)) {
       const height = mp4Height;
       out.push({
         provider: 'NetMirror',
@@ -255,7 +258,7 @@ function streamsOf(root, label) {
         quality: util.qualityLabel(height),
         height: height,
         language: label || '',
-        size: '',
+        size: sizeLabel(mp4Bytes),
         title: '',
       });
     }
@@ -266,11 +269,15 @@ function streamsOf(root, label) {
 function captionsOf(root) {
   if (!root || !Array.isArray(root.captions)) return [];
   const out = [];
+  const seen = {};
   root.captions.forEach(function (c, index) {
     if (!c || typeof c !== 'object') return;
     const rel = String(c.url || '');
     if (!rel) return;
     const url = rel.indexOf('http') === 0 ? rel : BASE + (rel.charAt(0) === '/' ? rel : '/' + rel);
+    const dedupeKey = String(c.lang || '') + '|' + url;
+    if (seen[dedupeKey]) return;
+    seen[dedupeKey] = true;
     out.push({
       id: 'netmirror-' + (c.lang || index),
       url: url,
@@ -287,7 +294,7 @@ function dubLabel(language, isOriginal) {
   if (!match) return null;
   const langs = util.languageNames(match[1]);
   if (!langs.length) return null;
-  return langs[0];
+  return langs.join(', ');
 }
 
 function dubSpecs(variantsText) {
@@ -313,8 +320,9 @@ function dubSpecs(variantsText) {
   const seen = {};
   const out = [];
   picked.forEach(function (p) {
-    if (seen[p.sid]) return;
-    seen[p.sid] = true;
+    const dedupeKey = p.sid + '|' + p.label;
+    if (seen[dedupeKey]) return;
+    seen[dedupeKey] = true;
     out.push(p);
   });
   return out;

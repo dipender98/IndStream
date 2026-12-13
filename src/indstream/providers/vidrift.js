@@ -129,7 +129,6 @@ module.exports = {
         delete stream._subtitleListUrl;
       });
     }
-    if (out.length) await tmdb.awaitMeta(ctx, 400);
     return out;
   },
 };
@@ -183,12 +182,18 @@ function sourceStreams(json) {
     const rel = String(s.url || s.proxyUrl || '').trim();
     if (!rel) return;
     const abs = /^https?:\/\//i.test(rel) ? rel : BASE + (rel.charAt(0) === '/' ? rel : '/' + rel);
-    let height = declared;
+    let height = 0;
     const rungs = Array.isArray(s.rungs) ? s.rungs : [];
     rungs.forEach(function (rung) {
       const h = Number(rung && rung.height) || 0;
       if (h > height) height = h;
     });
+    if (!height) {
+      const seg = abs.match(/\/(2160|1440|1080|720|480|360)(?:p)?(?:[/?#]|$)/i);
+      height = seg ? Number(seg[1]) : 0;
+    }
+    if (!height) height = declared;
+    if (height && height < 720) return;
     const isDash = /\.mpd(?:$|[?#])/i.test(abs);
     out.push({
       provider: 'Vidrift',
@@ -199,6 +204,8 @@ function sourceStreams(json) {
       language: vidriftLabel(s.name) || '',
       size: '',
       title: '',
+      _subtitleListUrl:
+        typeof s.subtitleListUrl === 'string' && s.subtitleListUrl.trim() ? s.subtitleListUrl.trim() : '',
     });
   });
   return out;
@@ -218,10 +225,12 @@ function vidriftStreams(meta) {
       const h = Number(rung && rung.height) || 0;
       if (h > height) height = h;
     });
+    if (!height) height = util.parseHeight(abs);
+    if (!height || height < 720) return;
     const stream = {
       provider: 'Vidrift',
       url: abs,
-      type: 'hls',
+      type: /\.mpd(?:$|[?#])/i.test(abs) ? 'dash' : /\.m3u8(?:$|[?#])/i.test(abs) ? 'hls' : 'mp4',
       quality: util.qualityLabel(height),
       height: height,
       language: vidriftLabel(s.name),
@@ -250,6 +259,8 @@ function vidriftStreams(meta) {
 
 function vidriftLabel(name) {
   const text = String(name || '');
+  const declared = util.languageLabel(text);
+  if (declared) return declared;
   const tokens = text.split(/[^A-Za-z]+/).filter(Boolean);
   const last = tokens[tokens.length - 1] || '';
   const lower = last.toLowerCase();

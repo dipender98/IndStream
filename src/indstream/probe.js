@@ -112,7 +112,7 @@ async function filterStreams(client, streams, options) {
       timeoutMs: opts.timeoutMs || 2500,
       deadline: opts.deadline,
     }).then(function (state) {
-      if (state === false) dead.add(stream);
+      if (state === false || (opts.dropUnclear === true && state !== true)) dead.add(stream);
     });
   });
   return list.filter(function (stream) { return !dead.has(stream); });

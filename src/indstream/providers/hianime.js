@@ -25,10 +25,14 @@ module.exports = {
 
   async resolve(ctx) {
     const net = ctx.http || http;
-    const meta = await tmdb.awaitMeta(ctx, 800);
+    const meta = await tmdb.awaitMeta(ctx, 2000);
     const titles = [meta && meta.title, meta && meta.originalTitle].filter(Boolean);
     if (!titles.length) {
       ctx.log('hianime: missing title, skipping');
+      return [];
+    }
+    if (ctx.type !== 'movie' && (Number(ctx.season) || 0) > 1) {
+      ctx.log('hianime: season mapping unavailable, skipping');
       return [];
     }
 
@@ -67,13 +71,17 @@ module.exports = {
     });
 
     const seen = {};
+    const seenDisplay = {};
     const unique = out.filter(function (stream) {
       if (seen[stream.url]) return false;
       seen[stream.url] = true;
+      const displayKey = (stream.height || 0) + '|' + (stream.language || '') + '|' +
+        (stream.subtitles || []).map(function (s) { return s.label || ''; }).sort().join(',');
+      if (seenDisplay[displayKey]) return false;
+      seenDisplay[displayKey] = true;
       return true;
     });
     unique.sort(function (a, b) { return (b.height || 0) - (a.height || 0); });
-    if (unique.length) await tmdb.awaitMeta(ctx, 300);
     ctx.log('hianime: ' + unique.length + ' streams');
     return unique;
   },
@@ -146,12 +154,20 @@ function parseServerItems(html) {
 
 function pickServers(items) {
   const list = (items || []).filter(function (item) { return item && item.hash; });
-  list.sort(function (a, b) {
-    const aKnown = /zokoanime/i.test(a.name || '') ? 0 : 1;
-    const bKnown = /zokoanime/i.test(b.name || '') ? 0 : 1;
-    return aKnown - bKnown;
-  });
+  const laneRank = function (item) {
+    const type = String(item.type || '').toLowerCase();
+    if (type.indexOf('sub') >= 0) return 0;
+    if (type.indexOf('dub') >= 0) return 1;
+    return 2;
+  };
+  list.sort(function (a, b) { return laneRank(a) - laneRank(b); });
   return list;
+}
+
+function laneLabel(server) {
+  const name = String((server && server.name) || '').trim();
+  if (name) return name;
+  return String((server && server.type) || '').toLowerCase().indexOf('dub') >= 0 ? 'Dub' : 'Sub';
 }
 
 function attr(tag, name) {
@@ -191,10 +207,11 @@ function embedInfo(text) {
   const subtitles = [];
   (json.subtitles || []).forEach(function (sub) {
     if (!sub || typeof sub.src !== 'string' || !/^https?:\/\//i.test(sub.src)) return;
+    const label = String(sub.label || sub.lang || '');
     subtitles.push({
       url: sub.src,
-      lang: String(sub.lang || ''),
-      label: String(sub.label || sub.lang || ''),
+      lang: util.languageNames(label)[0] || String(sub.lang || ''),
+      label: label,
     });
   });
   return { src: src, subtitles: subtitles };
@@ -230,16 +247,15 @@ function parseMaster(text, masterUrl) {
     if (!uri || uri.charAt(0) === '#') continue;
     const res = line.match(/RESOLUTION\s*=\s*(\d+)x(\d+)/i);
     const height = res ? Number(res[2]) : 0;
-    if (height > 0 && height < 720) continue;
+    if (!height || height < 720) continue;
     const url = util.resolveUrl(masterUrl, uri);
     if (!/^https?:\/\//i.test(url)) continue;
     out.push({ url: url, height: height });
   }
-  if (!out.length && /#EXTM3U/i.test(String(text || ''))) out.push({ url: masterUrl, height: 0 });
   return out;
 }
 
-async function masterStreams(net, url, headers, options, subtitles) {
+async function masterStreams(net, url, headers, options, subtitles, lane) {
   const text = await net.getText(url, Object.assign({}, options, { headers: headers }));
   return parseMaster(text, url).map(function (variant) {
     return {
@@ -251,7 +267,7 @@ async function masterStreams(net, url, headers, options, subtitles) {
       language: '',
       size: '',
       title: '',
-      releaseText: '',
+      releaseText: lane || '',
       headers: headers,
       subtitles: subtitles || [],
     };
@@ -268,26 +284,29 @@ async function resolveEmbed(net, server, options) {
   if (!/^https?:\/\//i.test(embed)) return [];
   const origin = util.originOf(embed);
   const headers = { Referer: origin + '/', 'User-Agent': http.DEFAULT_UA };
+  const lane = laneLabel(server);
   const page = await net.getText(embed, Object.assign({}, options, { headers: headers }));
   const info = embedInfo(page);
-  if (info) return masterStreams(net, info.src, headers, options, info.subtitles);
+  if (info) return masterStreams(net, info.src, headers, options, info.subtitles, lane);
 
   const urls = extractMediaUrls(page, embed);
   const lists = await http.parallelMap(urls, 3, async function (url) {
     if (/\.m3u8(?:[?#]|$)/i.test(url)) {
       if (options.deadline && Date.now() >= options.deadline) return [];
-      return masterStreams(net, url, headers, options, []);
+      return masterStreams(net, url, headers, options, [], lane);
     }
+    const height = util.parseHeight(url);
+    if (!height || util.isKnownBelowFloor(height, 720)) return [];
     return [{
       provider: module.exports.name,
       url: url,
       type: 'mp4',
-      quality: '',
-      height: 0,
+      quality: util.qualityLabel(height),
+      height: height,
       language: '',
       size: '',
       title: '',
-      releaseText: '',
+      releaseText: lane,
       headers: headers,
     }];
   });

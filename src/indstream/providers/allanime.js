@@ -52,10 +52,14 @@ module.exports = {
 
   async resolve(ctx) {
     const net = ctx.http || http;
-    const meta = await tmdb.awaitMeta(ctx, 800);
+    const meta = await tmdb.awaitMeta(ctx, 2000);
     const titles = [meta && meta.title, meta && meta.originalTitle].filter(Boolean);
     if (!titles.length) {
       ctx.log('allanime: missing title, skipping');
+      return [];
+    }
+    if (ctx.type !== 'movie' && (Number(ctx.season) || 0) > 1) {
+      ctx.log('allanime: season mapping unavailable, skipping');
       return [];
     }
 
@@ -79,15 +83,15 @@ module.exports = {
     if (ctx.type === 'movie') {
       // Movies are listed as a single episode by this catalogue.
       const info = await gql(net, EPISODE_GQL, { showId: showId, epNum: 1 }, opts(4000));
-      out = await verifyDirect(net, cdnStreams(info), deadline);
+      out = await verifyDirect(net, cdnStreams(info, 1), deadline);
       if (!out.length && (!deadline || Date.now() < deadline - 500)) {
-        out = await embedStreams(net, showId, '1', opts(3500));
+        out = await verifiedEmbeds(net, showId, '1', opts(3500), deadline);
       }
     } else {
       const info = await gql(net, EPISODE_GQL, { showId: showId, epNum: episode }, opts(4000));
-      out = await verifyDirect(net, cdnStreams(info), deadline);
+      out = await verifyDirect(net, cdnStreams(info, episode), deadline);
       if (!out.length && (!deadline || Date.now() < deadline - 500)) {
-        out = await embedStreams(net, showId, String(episode), opts(3500));
+        out = await verifiedEmbeds(net, showId, String(episode), opts(3500), deadline);
       }
     }
 
@@ -98,7 +102,6 @@ module.exports = {
       return true;
     });
     unique.sort(function (a, b) { return (b.height || 0) - (a.height || 0); });
-    if (unique.length) await tmdb.awaitMeta(ctx, 300);
     ctx.log('allanime: ' + unique.length + ' streams');
     return unique;
   },
@@ -108,6 +111,17 @@ async function verifyDirect(net, streams, deadline) {
   return streamProbe.filterStreams(net, streams, {
     hosts: DIRECT_VERIFY_RE,
     timeoutMs: 1500,
+    deadline: deadline,
+    concurrency: 4,
+    dropUnclear: true,
+  });
+}
+
+async function verifiedEmbeds(net, showId, episode, options, deadline) {
+  const streams = await embedStreams(net, showId, episode, options);
+  return streamProbe.filterStreams(net, streams, {
+    hosts: /./,
+    timeoutMs: 2000,
     deadline: deadline,
     concurrency: 4,
   });
@@ -149,10 +163,11 @@ function sizeLabel(bytes) {
   return '';
 }
 
-function cdnStreams(json) {
+function cdnStreams(json, epNum) {
   const list = json && json.data && json.data.episodeInfos;
   if (!Array.isArray(list) || !list.length || !list[0]) return [];
   const ep = list[0];
+  if (epNum != null && ep.episodeIdNum != null && Number(ep.episodeIdNum) !== Number(epNum)) return [];
   const out = [];
   CDN_TRACKS.forEach(function (track) {
     const info = ep[track[0]];
@@ -160,7 +175,7 @@ function cdnStreams(json) {
     const path = String(info.vidPath);
     const url = /^https?:\/\//i.test(path) ? path : CDN + '/' + path.replace(/^\/+/, '');
     const height = parseInt(info.vidResolution, 10) || 0;
-    if (height > 0 && height < 720) return;
+    if (!height || height < 720) return;
     const language = util.languageLabel(info.lang || info.language || info.audio || '');
     out.push({
       provider: module.exports.name,
@@ -225,7 +240,7 @@ function providerStreams(json, sourceName) {
   const push = function (url, height, label) {
     if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return;
     const h = Number(height) || 0;
-    if (h > 0 && h < 720) return;
+    if (!h || h < 720) return;
     out.push({
       provider: module.exports.name,
       url: url,

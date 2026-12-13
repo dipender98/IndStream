@@ -29,14 +29,15 @@ const hianime = require('./src/indstream/providers/hianime');
 const animeworld = require('./src/indstream/providers/animeworld');
 const vidrock = require('./src/indstream/providers/vidrock');
 const toonix = require('./src/indstream/providers/toonix');
+const play4u = require('./src/indstream/providers/play4u');
 const streamCacheModule = require('./src/indstream/cache');
 const userStoreModule = require('./src/indstream/userStore');
 
-// Nuvio caches stream results client-side across navigation; manual refresh sends an
-// identical request, so keep only a short in-flight dedupe here rather than a long TTL.
-const streamCache = streamCacheModule.createTtlCache({ ttlMs: 2000, maxEntries: 400 });
+// Identical repeat requests (navigation back and forth) reuse the last
+// resolution briefly; signed links stay valid far longer than this window.
+const streamCache = streamCacheModule.createTtlCache({ ttlMs: 30000, maxEntries: 400 });
 
-const ALL_PROVIDERS = [hdhub, vidrift, moviebox, hub4k, netmirror, vegamovies, vidy, vidlink, gdmirror, moviesdrive, allanime, hianime, animeworld, vidrock, toonix];
+const ALL_PROVIDERS = [hdhub, vidrift, moviebox, hub4k, netmirror, vegamovies, vidy, vidlink, gdmirror, moviesdrive, allanime, hianime, animeworld, vidrock, toonix, play4u];
 
 // The default install selection; only sources with live-probe evidence belong here.
 const RECOMMENDED_IDS = ['hdhub', 'vidrift', 'vegamovies', 'vidrock', 'hianime', 'animeworld', 'toonix'];

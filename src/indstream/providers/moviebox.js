@@ -51,6 +51,8 @@ let tokenCache = '';
 let tokenAt = 0;
 let bearerInFlight = null;
 let lastPlayAt = 0;
+let playChain = Promise.resolve();
+const MIN_STREAM_BYTES = 10 * 1024 * 1024;
 let mobileToken = '';
 let mobileTokenAt = 0;
 let mobileBearerInFlight = null;
@@ -84,6 +86,7 @@ module.exports = {
   },
 
   async resolve(ctx) {
+    const bearerPromise = fetchBearer(false, ctx);
     const meta = await tmdb.awaitMeta(ctx);
     const title = meta && meta.title ? meta.title : '';
     const type = ctx.type === 'tv' || ctx.type === 'series' ? 'tv' : 'movie';
@@ -101,7 +104,7 @@ module.exports = {
     const titles = title.toLowerCase() === originalTitle.toLowerCase() ? [title] : [title, originalTitle].filter(Boolean);
 
     const webSearch = (async function () {
-      const token = await fetchBearer(false, ctx);
+      const token = await bearerPromise;
       if (!token) return { headers: null, items: null };
       let headers = headersFor(token);
       let found = await searchItems(headers, title, subjectType, ctx);
@@ -167,9 +170,7 @@ module.exports = {
       }
     }
     if (!subjects.length) {
-      const found = (items || []).concat(mobileItems).slice(0, 5)
-        .map(function (it) { return it && it.title ? String(it.title) : '?'; }).join(' | ');
-      ctx.log('moviebox: no title match for "' + title + '"; search returned: ' + found);
+      ctx.log('moviebox: no title match');
       return [];
     }
 
@@ -190,10 +191,9 @@ module.exports = {
         const key = streamKey(s);
         const prev = seen[key];
         if (prev) {
-          if (!prev.language && s.language) {
-            prev.language = s.language;
-            prev.subtitles = s.subtitles;
-          }
+          if (!prev.language && s.language) prev.language = s.language;
+          if (!prev.size && s.size) prev.size = s.size;
+          if (!prev.subtitles && s.subtitles) prev.subtitles = s.subtitles;
           return;
         }
         seen[key] = s;
@@ -233,6 +233,8 @@ async function searchItems(baseHeaders, title, subjectType, ctx) {
     subjectType: subjectType,
   }, {
     timeoutMs: Math.min(ctx.timeoutMs, 15000),
+    deadline: ctx.deadline,
+    signal: ctx.signal,
     headers: baseHeaders,
   });
   if (!json) return null;
@@ -257,9 +259,12 @@ async function fetchBearer(forceRefresh, ctx) {
   if (!forceRefresh && tokenCache && Date.now() - tokenAt < TOKEN_TTL_MS) return tokenCache;
   if (!forceRefresh && bearerInFlight) return bearerInFlight;
   const net = (ctx && ctx.http) || http;
-  bearerInFlight = (async function () {
+  let pending = null;
+  pending = (async function () {
     const res = await net.request(BASE + '/wefeed-h5api-bff/app/get-latest-app-pkgs?app_name=moviebox', {
       timeoutMs: 8000,
+      deadline: ctx && ctx.deadline,
+      signal: ctx && ctx.signal,
       headers: Object.assign({}, REGION_HEADERS),
     });
     const xUser = res.headers && res.headers.get ? res.headers.get('x-user') : '';
@@ -275,12 +280,13 @@ async function fetchBearer(forceRefresh, ctx) {
     tokenAt = Date.now();
     return token;
   })().then(function (value) {
-    bearerInFlight = null;
+    if (bearerInFlight === pending) bearerInFlight = null;
     return value;
   }, function () {
-    bearerInFlight = null;
+    if (bearerInFlight === pending) bearerInFlight = null;
     return null;
   });
+  bearerInFlight = pending;
   return bearerInFlight;
 }
 
@@ -380,6 +386,8 @@ async function mobileRequest(ctx, path, options) {
       method: method,
       body: body || undefined,
       timeoutMs: Math.min(Number(ctx.timeoutMs) || 8000, 8000),
+      deadline: ctx.deadline,
+      signal: ctx.signal,
       headers: mobileHeaders(url, method, Date.now(), token, body),
     };
     let res = useH2 ? await net.requestH2(url, requestOpts) : await net.request(url, requestOpts);
@@ -421,16 +429,18 @@ async function mobileRequest(ctx, path, options) {
 async function fetchMobileBearer(ctx) {
   if (mobileToken && Date.now() - mobileTokenAt < MOBILE_TOKEN_TTL_MS) return mobileToken;
   if (mobileBearerInFlight) return mobileBearerInFlight;
-  mobileBearerInFlight = (async function () {
+  let pending = null;
+  pending = (async function () {
     await mobileRequest(ctx, '/wefeed-mobile-bff/tab-operating?page=1&tabId=0&version=', { bootstrap: true });
     return mobileToken || null;
   })().then(function (value) {
-    mobileBearerInFlight = null;
+    if (mobileBearerInFlight === pending) mobileBearerInFlight = null;
     return value;
   }, function () {
-    mobileBearerInFlight = null;
+    if (mobileBearerInFlight === pending) mobileBearerInFlight = null;
     return null;
   });
+  mobileBearerInFlight = pending;
   return mobileBearerInFlight;
 }
 
@@ -488,6 +498,8 @@ function mobileStreamsFromDetail(detail, ref) {
       if (!url || isNoticeUrl(url)) return;
       const height = Number(rung.resolution) || 0;
       if (!height || util.isKnownBelowFloor(height, FLOOR)) return;
+      const declaredBytes = util.parseSizeBytes(rung.size);
+      if (declaredBytes > 0 && declaredBytes < MIN_STREAM_BYTES) return;
       const key = height + '|' + url.split('?')[0];
       if (seen[key]) return;
       seen[key] = true;
@@ -674,9 +686,7 @@ function subtitlesOf(list) {
 }
 
 function streamKey(stream) {
-  const path = String((stream && stream.url) || '').split('#')[0].split('?')[0];
-  const file = path.slice(path.lastIndexOf('/') + 1).toLowerCase();
-  return (Number(stream && stream.height) || 0) + '|' + (file || path);
+  return String((stream && stream.url) || '').split('#')[0].split('?')[0];
 }
 
 async function webSubjectStreams(ref, baseHeaders, type, seasonKey, episodeKey, ctx) {
@@ -685,6 +695,8 @@ async function webSubjectStreams(ref, baseHeaders, type, seasonKey, episodeKey, 
   if (!detailPath) {
     const json = await net.getJson(H5 + '/wefeed-h5-bff/web/post/list/subject?id=' + encodeURIComponent(ref.id), {
       timeoutMs: 8000,
+      deadline: ctx.deadline,
+      signal: ctx.signal,
       headers: baseHeaders,
     });
     const data = unwrapData(json);
@@ -723,7 +735,9 @@ async function webSubjectStreams(ref, baseHeaders, type, seasonKey, episodeKey, 
       }
 
       const height = streamHeight(s);
-      if (util.isKnownBelowFloor(height, FLOOR)) return;
+      if (!height || util.isKnownBelowFloor(height, FLOOR)) return;
+      const declaredBytes = util.parseSizeBytes(s.size);
+      if (declaredBytes > 0 && declaredBytes < MIN_STREAM_BYTES) return;
 
       const isMpd = dash || finalUrl.indexOf('.mpd') >= 0 || rawUrl.indexOf('.mpd') >= 0;
       const headers = { Referer: REFERER, 'User-Agent': http.DEFAULT_UA };
@@ -757,15 +771,23 @@ async function webSubjectStreams(ref, baseHeaders, type, seasonKey, episodeKey, 
   const settled = await Promise.allSettled([
     net.getJson(BASE + '/wefeed-h5api-bff/subject/download?' + params, {
       timeoutMs: 8000,
+      deadline: ctx.deadline,
+      signal: ctx.signal,
       headers: reqHeaders,
     }),
     (async function () {
       if (ctx.deadline && Date.now() >= ctx.deadline) return null;
-      await util.sleep(Math.max(0, 200 - (Date.now() - lastPlayAt)));
+      const turn = playChain.then(async function () {
+        await util.sleep(Math.max(0, 200 - (Date.now() - lastPlayAt)));
+        lastPlayAt = Date.now();
+      });
+      playChain = turn.catch(function () {});
+      await turn;
       if (ctx.deadline && Date.now() >= ctx.deadline) return null;
-      lastPlayAt = Date.now();
       return net.getJson(BASE + '/wefeed-h5api-bff/subject/play?' + params, {
         timeoutMs: 8000,
+        deadline: ctx.deadline,
+        signal: ctx.signal,
         headers: reqHeaders,
       });
     })(),
@@ -773,8 +795,8 @@ async function webSubjectStreams(ref, baseHeaders, type, seasonKey, episodeKey, 
   const download = unwrapData(settled[0].status === 'fulfilled' ? settled[0].value : null);
   const play = unwrapData(settled[1].status === 'fulfilled' ? settled[1].value : null);
   subtitles = subtitlesOf(download.captions);
-  add(download.downloads, false);
   if (!subtitles.length) subtitles = subtitlesOf(play.captions);
+  add(download.downloads, false);
   add(play.streams, false);
   const hls = (Array.isArray(play.hls) ? play.hls : []).map(function (entry) {
     return typeof entry === 'string' ? { url: entry } : entry;

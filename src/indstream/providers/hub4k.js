@@ -12,7 +12,7 @@ const HUB_LANG_RE = /\b(hindi|english|tamil|telugu|malayalam|kannada|bengali|mar
 const HUB_OTHER_LANG_RE = /english|dual|multi|tamil|telugu|malayalam|kannada|bengali|marathi|punjabi|urdu|japanese|korean|chinese/;
 const HUB_QUALITY_RE = /\b(2160p|1440p|1080p|720p|480p)\b/i;
 const HUB_GATEWAY_HOST_RE = /greenmotors|hubcloud|hubdrive/i;
-const HUB_VERIFY_RE = /(?:^|\.)workers\.dev$|(?:^|\.)pixeldrain\./i;
+const HUB_VERIFY_RE = /workers\.dev|pixeldrain|r2\.cloudflarestorage|googleusercontent|storage\.googleapis|hubcloud|transfer\.it/i;
 const OG_TITLE_RE = /<meta\s+property="og:title"\s+content="([^"]+)"/i;
 const HTML_TITLE_RE = /<title>([^<]+)<\/title>/i;
 
@@ -40,44 +40,57 @@ module.exports = {
 
     const deadline = ctx.deadline || (Date.now() + ctx.timeoutMs);
 
-    const baseProbes = await Promise.all(BASES.map(function (candidate) {
-      if (Date.now() > deadline) return Promise.resolve(null);
-      return net.getText(candidate + '/?s=' + encodeURIComponent(title), {
-        timeoutMs: 5000,
-        headers: { Referer: candidate + '/' },
-      }).then(function (h) { return h ? { base: candidate, html: h } : null; }, function () { return null; });
-    }));
+    const probeBases = async function (term) {
+      const probes = await Promise.all(BASES.map(function (candidate) {
+        if (Date.now() > deadline) return Promise.resolve(null);
+        return net.getText(candidate + '/?s=' + encodeURIComponent(term), {
+          timeoutMs: 5000,
+          headers: { Referer: candidate + '/' },
+        }).then(function (h) { return h ? { base: candidate, html: h } : null; }, function () { return null; });
+      }));
+      let foundBase = '';
+      let foundHtml = '';
+      let fallback = null;
+      for (let i = 0; i < probes.length; i += 1) {
+        const probe = probes[i];
+        if (!probe) continue;
+        if (hubParseCards(probe.html, probe.base).length) {
+          foundBase = probe.base;
+          foundHtml = probe.html;
+          break;
+        }
+        if (!fallback) fallback = probe;
+      }
+      if (!foundBase && fallback) {
+        foundBase = fallback.base;
+        foundHtml = fallback.html;
+      }
+      return { base: foundBase, html: foundHtml };
+    };
+
+    const terms = [title];
+    const originalTitle = meta && meta.originalTitle ? String(meta.originalTitle) : '';
+    if (originalTitle && originalTitle !== title) terms.push(originalTitle);
     let base = '';
-    let searchHtml = '';
-    let fallback = null;
-    for (let i = 0; i < baseProbes.length; i += 1) {
-      const probe = baseProbes[i];
-      if (!probe) continue;
-      if (hubParseCards(probe.html, probe.base).length) {
-        base = probe.base;
-        searchHtml = probe.html;
+    let ranked = [];
+    for (let ti = 0; ti < terms.length; ti += 1) {
+      if (Date.now() > deadline) break;
+      const hit = await probeBases(terms[ti]);
+      if (!hit.base) continue;
+      const scored = hubParseCards(hit.html, hit.base)
+        .map(function (card) { return { card: card, score: util.titleScore(terms[ti], card.title, year, util.yearFromText(card.title)) }; })
+        .sort(function (a, b) { return b.score - a.score; })
+        .slice(0, 3);
+      if (scored.length && scored[0].score >= 0.6) {
+        base = hit.base;
+        ranked = scored;
         break;
       }
-      if (!fallback) fallback = probe;
     }
-    if (!base) {
-      if (!fallback) return [];
-      base = fallback.base;
-      searchHtml = fallback.html;
-    }
-
-    const cards = hubParseCards(searchHtml, base);
-    if (!cards.length) return [];
-    const ranked = cards
-      .map(function (card) { return { card: card, score: util.titleScore(title, card.title, year, util.yearFromText(card.title)) }; })
-      .sort(function (a, b) { return b.score - a.score; })
-      .slice(0, 3);
-    if (!ranked.length || ranked[0].score < 0.6) return [];
+    if (!ranked.length) return [];
 
     const out = [];
     const seen = {};
-    const deadLinks = new Set();
-    const linkChecks = [];
     // Leave the racer's reserve for checks, never for unchecked one-time links.
     const verifyAt = Number(deadline) ? Number(deadline) + 600 : 0;
     const topCards = ranked.slice(0, Math.min(2, ranked.length));
@@ -93,7 +106,13 @@ module.exports = {
       const post = posts[i] || '';
       if (!post || !hubPostYearOk(post, year)) return;
       const card = entry.card;
-      const items = util.episodeOrSeason(hub4kItems(post), function (it) { return it.title; }, ctx.type, Number(ctx.season) || 0, Number(ctx.episode) || 0).slice(0, 4);
+      const season = Number(ctx.season) || 0;
+      const episode = Number(ctx.episode) || 0;
+      let items = hub4kItems(post);
+      if (ctx.type === 'tv' || ctx.type === 'series') {
+        items = items.filter(function (it) { return util.episodeMatches(it.title, season, episode); });
+      }
+      items = items.slice(0, 4);
       items.forEach(function (item) {
         const langNames = util.languageNames(item.languages);
         const lang = langNames.join(', ');
@@ -103,7 +122,7 @@ module.exports = {
         });
       });
     });
-    const fileLists = await http.parallelMap(tasks, 4, async function (task) {
+    const runTask = async function (task) {
       if (Date.now() > deadline) return [];
       const gwPage = await net.getText(task.gateway, {
         timeoutMs: 6000,
@@ -132,9 +151,31 @@ module.exports = {
       }
 
       const referer = util.originOf(finalDrive) || 'https://hubcloud.ist/';
-      const files = await filehost.hubDriveFiles(finalDrive, task.card.url, net);
+      const files = await filehost.hubDriveFiles(finalDrive, task.card.url, net, 0, null, { deadline: deadline });
       return (files || []).map(function (file) { return { file: file, referer: referer }; });
-    });
+    };
+    const fileLists = new Array(tasks.length);
+    let taskCursor = 0;
+    const taskPool = (async function () {
+      async function loop() {
+        while (taskCursor < tasks.length) {
+          if (Date.now() > deadline) return;
+          const idx = taskCursor;
+          taskCursor += 1;
+          try {
+            fileLists[idx] = await runTask(tasks[idx]);
+          } catch (error) {
+            fileLists[idx] = [];
+          }
+        }
+      }
+      const loops = [];
+      const workerCount = Math.min(8, tasks.length);
+      for (let i = 0; i < workerCount; i += 1) loops.push(loop());
+      await Promise.all(loops);
+    })();
+    await Promise.race([taskPool, util.sleep(Math.max(0, deadline - 1000 - Date.now()))]);
+    const candidates = [];
     for (let t = 0; t < tasks.length; t += 1) {
       if (Date.now() > deadline) break;
       const task = tasks[t];
@@ -146,37 +187,98 @@ module.exports = {
         const audio = fileAudio || task.audioLang || task.lang;
         if (seen[file.url]) return;
         seen[file.url] = true;
-        const stream = {
-          provider: module.exports.name,
-          url: file.url,
-          type: file.url.indexOf('.m3u8') >= 0 ? 'hls' : file.url.indexOf('.mpd') >= 0 ? 'dash' : 'mp4',
-          quality: util.qualityLabel(util.parseHeight(qText || item.title)),
-          height: util.parseHeight(qText || item.title),
-          language: audio,
-          size: item.size,
-          title: (module.exports.name + ' ' + qText).trim(),
-          releaseText: String(item.title || '').slice(0, 300),
-          headers: { Referer: entry.referer, 'User-Agent': http.DEFAULT_UA },
-        };
-        out.push(stream);
-        if (HUB_VERIFY_RE.test(hostOf(file.url))) {
-          if (verifyAt && Date.now() + 1200 >= verifyAt) {
-            deadLinks.add(stream.url);
-          } else {
-            linkChecks.push(streamProbe.verifyLink(net, stream.url, stream.headers, {
-              timeoutMs: 1500,
-              deadline: verifyAt || undefined,
-            }).then(function (state) {
-              if (state === false) deadLinks.add(stream.url);
-            }, function () {}));
-          }
-        }
+        candidates.push({
+          item: item,
+          stream: {
+            provider: module.exports.name,
+            url: file.url,
+            type: file.url.indexOf('.m3u8') >= 0 ? 'hls' : file.url.indexOf('.mpd') >= 0 ? 'dash' : 'mp4',
+            quality: util.qualityLabel(util.parseHeight(qText || item.title)),
+            height: util.parseHeight(qText || item.title),
+            language: audio,
+            size: item.size,
+            title: (module.exports.name + ' ' + qText).trim(),
+            releaseText: String(item.title || '').slice(0, 300),
+            headers: { Referer: entry.referer, 'User-Agent': http.DEFAULT_UA },
+          },
+        });
       });
     }
-    if (linkChecks.length) await Promise.all(linkChecks);
-    return out.filter(function (stream) { return !deadLinks.has(stream.url); });
+    const states = {};
+    const checks = [];
+    candidates.forEach(function (candidate) {
+      const host = hostOf(candidate.stream.url);
+      if (!HUB_VERIFY_RE.test(host)) return;
+      if (verifyAt && Date.now() + 1200 >= verifyAt) {
+        states[candidate.stream.url] = false;
+        return;
+      }
+      const check = /workers\.dev/i.test(host)
+        ? verifyPlain(net, candidate.stream, verifyAt)
+        : streamProbe.verifyLink(net, candidate.stream.url, candidate.stream.headers, {
+            timeoutMs: 3000,
+            deadline: verifyAt || undefined,
+          });
+      checks.push(check.then(function (state) {
+        states[candidate.stream.url] = state;
+      }, function () {
+        states[candidate.stream.url] = null;
+      }));
+    });
+    if (checks.length) await Promise.all(checks);
+    // One file per item: its gateway buttons are mirrors of the same file.
+    const byItem = [];
+    candidates.forEach(function (candidate) {
+      if (states[candidate.stream.url] === false) return;
+      let group = null;
+      for (let i = 0; i < byItem.length; i += 1) {
+        if (byItem[i].item === candidate.item) { group = byItem[i]; break; }
+      }
+      if (!group) {
+        group = { item: candidate.item, list: [] };
+        byItem.push(group);
+      }
+      group.list.push(candidate);
+    });
+    byItem.forEach(function (group) {
+      group.list.sort(function (a, b) {
+        const sa = states[a.stream.url] === true ? 0 : 1;
+        const sb = states[b.stream.url] === true ? 0 : 1;
+        if (sa !== sb) return sa - sb;
+        return hostRank(a.stream.url) - hostRank(b.stream.url);
+      });
+      out.push(group.list[0].stream);
+    });
+    return out;
   },
 };
+
+function hostRank(url) {
+  const host = hostOf(url);
+  if (/pixeldrain/i.test(host)) return 0;
+  if (/r2\.cloudflarestorage/i.test(host)) return 1;
+  if (/googleusercontent/i.test(host)) return 2;
+  if (/storage\.googleapis/i.test(host)) return 3;
+  if (/workers\.dev/i.test(host)) return 5;
+  if (/transfer\.it/i.test(host)) return 6;
+  if (/hubcloud/i.test(host)) return 7;
+  return 4;
+}
+
+async function verifyPlain(net, stream, deadline) {
+  try {
+    const res = await net.request(stream.url, {
+      timeoutMs: 3000,
+      deadline: deadline || undefined,
+      maxBytes: 4096,
+      truncate: true,
+      headers: stream.headers || {},
+    });
+    return streamProbe.linkState(res);
+  } catch (error) {
+    return null;
+  }
+}
 
 function hostOf(url) {
   try {

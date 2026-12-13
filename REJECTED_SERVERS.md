@@ -226,6 +226,20 @@ Evidence for an issue fixed in code (provider remains in addon).
 |---|---|---|---|
 | Vidy (`vidy`, still in addon as opt-in) | `api.wecollege.net/seed?mediaId=27205` from the Fly machine (ord) and a temporary ams machine via `flyctl` SSH exec | HTTP 403 Cloudflare “Attention Required” / “have been blocked” page (`server: cloudflare`) with provider headers, no-referer, and a full browser header set; 0 streams resolved on the machine, matching the server's own status snapshot (`vidy: down, 0 streams`). `www.vidy.st/` itself returns HTTP 200 from Fly. DNS offers no bypass: the API resolves only to Cloudflare anycast IPs, has no AAAA, and no origin-direct hostname/IP was found in current DNS, certs or history probes; public CORS proxies failed (401/521/522). The same seed returns HTTP 200 from a residential connection. | **Dropped from Recommended on 2026-12-09 (owner decision)** — kept as an opt-in source (works when self-hosted off Fly). Do not re-add to Recommended without fresh evidence from Fly egress. |
 
+## Local probes (2026-12-13, this machine)
+
+Full 16-provider audit (live probes through finalize + code review). Providers
+below remain in the addon as opt-in sources; the rows record current upstream
+state and the code fixes applied, not removals.
+
+| Provider | Endpoint / sample | Result | Action |
+|---|---|---|---|
+| AllAnime (`allanime`) | Direct CDN links (`aln.youtube-anime.com/.../sub|dub/1.mp4`) on Your Name / Spirited Away / AoT S1E1 | Every direct link HTTP 403 `text/html` (6/6 range probes); embed fallback query returns `NEED_CAPTCHA`, then rate-limit errors. Provider emits 0/6 titles (verified links dropped pre-emit). | Seasonal guards and strict verify-or-drop added for revival; re-probe before any promotion. |
+| VidLink (`vidlink`) | Enc-dec token flow (`enc-dec.app` + surge proxy) | Was down via that flow (movies: landing URLs; TV: surge proxy 429). **Superseded same day:** the sister repo's native flow (local secretbox token + `multiLang=1`) returns direct CDN links — TV verified HTTP 206 `video/mp4` from here; movie qualities carry landing URLs unreachable from this machine but emitted (verify-or-drop only on proven-dead). Provider rewritten to the native flow. |
+| GD Mirror (`gdmirror`) | `streams.iqsmartgames.com`, `pro.iqsmartgames.com` | Both hosts `ENOTFOUND` (Node DNS + curl); provider 0 on all titles in 3–102 ms. **Superseded same day:** front domain rotated to `streams.theneozen.com` / `pro.theneozen.com` (sister repo `EMBED_HOSTS`); with rotation the embed route works — TV verified (earnvids 1080p, Hindi+English). Movie files serve ad-only segment playlists to this machine (all variants/mirrors/retries), so movie playback is unverifiable from here; candidates are correctly rejected rather than emitted. |
+| Vegamovies TV (`vegamovies`) | Stranger Things S1E1/S1E2 via the main-site search | Was returning a spin-off post's season-pack ZIPs for both episodes (rank by token overlap only; no season/episode checks; opaque `r2.dev` archives passed the extension filter). | Ranking now tiers by fitted title/year/season; TV groups filtered by declared season/episode; gateway episode sections scoped; page-title and filename episode tags enforced; opaque picks archive-probed. E1/E2 now disjoint and correct. |
+| Hub4K TV (`hub4k`) | Stranger Things S1E1 season-pack fallback | Emitted whole-season ZIP packs (PK bodies) labelled as the requested episode; mirror duplicates and dead `transfer.it`/quota-dead `workers.dev` links unverified. | TV now requires exact-episode items; one verified pick per item; verification covers file-host mirrors incl. a plain-GET quota check for workers. |
+
 ## How to add a provider
 
 1. Read this file first; do not re-attempt a rejected source without new evidence.

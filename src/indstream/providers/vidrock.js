@@ -25,6 +25,45 @@ function decode(value) {
   return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
 }
 
+async function verifyEntry(net, entry, deadline) {
+  const url = entry.url;
+  const kind = String((entry.info && entry.info.type) || '').toLowerCase();
+  const declared = util.languageLabel((entry.info && entry.info.language) || '');
+  let text = '';
+  try {
+    text = await net.getText(url, {
+      timeoutMs: 2000,
+      deadline: deadline,
+      maxBytes: 2097152,
+      headers: { 'User-Agent': http.DEFAULT_UA, Referer: ORIGIN + '/', Origin: ORIGIN },
+    });
+  } catch (error) {
+    return null;
+  }
+  if (text && text.trimStart().indexOf('#EXTM3U') === 0) {
+    const parsed = util.parseHlsMaster(text);
+    const height = Number(parsed.height) || 0;
+    if (!height || util.isKnownBelowFloor(height, 720)) return null;
+    const languages = (parsed.languages || []).join(', ');
+    return { type: 'hls', height: height, language: languages || declared };
+  }
+  if (text && text.indexOf('<MPD') >= 0) {
+    const parsed = util.parseDashHeights(text);
+    const height = Number(parsed.height) || 0;
+    if (!height || util.isKnownBelowFloor(height, 720)) return null;
+    const languages = (parsed.languages || []).join(', ');
+    return { type: 'dash', height: height, language: languages || declared };
+  }
+  if (kind === 'hls' || kind === 'dash') return null;
+  const height = heightFromUrl(url);
+  if (!height || util.isKnownBelowFloor(height, 720)) return null;
+  return {
+    type: /\.mpd(?:[?#]|$)/i.test(url) ? 'dash' : /\.m3u8(?:[?#]|$)/i.test(url) ? 'hls' : 'mp4',
+    height: height,
+    language: declared,
+  };
+}
+
 function heightFromUrl(url) {
   const m = String(url || '').match(/\/(2160|1440|1080|720|480|360)(?:p)?\//i);
   return m ? Number(m[1]) : util.parseHeight(url);
@@ -66,7 +105,7 @@ module.exports = {
     });
     if (!json || typeof json !== 'object') return [];
 
-    const out = [];
+    const entries = [];
     const seen = {};
     Object.keys(json).forEach(function (name) {
       const info = json[name];
@@ -76,23 +115,25 @@ module.exports = {
       if (typeof url !== 'string' || url.indexOf('http') !== 0) return;
       if (seen[url]) return;
       seen[url] = true;
+      entries.push({ name: name, info: info, url: url });
+    });
 
-      const height = heightFromUrl(url);
-      if (util.isKnownBelowFloor(height, 720)) return;
-
-      const kind = String(info.type || '').toLowerCase();
-      const isHls = kind === 'hls' || /.m3u8(?:[?#]|$)/i.test(url);
-      const isDash = kind === 'dash' || /.mpd(?:[?#]|$)/i.test(url);
-      const language = util.languageLabel(info.language || '');
+    const verified = await http.parallelMap(entries, 8, function (entry) {
+      return verifyEntry(net, entry, ctx.deadline);
+    });
+    const out = [];
+    entries.forEach(function (entry, index) {
+      const check = verified[index];
+      if (!check) return;
       out.push({
         provider: module.exports.name,
-        url: url,
-        type: isDash ? 'dash' : isHls ? 'hls' : 'mp4',
-        quality: util.qualityLabel(height),
-        height: height,
-        language: language,
+        url: entry.url,
+        type: check.type,
+        quality: util.qualityLabel(check.height),
+        height: check.height,
+        language: check.language,
         size: '',
-        title: name || '',
+        title: entry.name || '',
         headers: {
           'User-Agent': http.DEFAULT_UA,
           Referer: ORIGIN + '/',

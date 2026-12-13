@@ -30,6 +30,7 @@ const moviesdrive = require('../src/indstream/providers/moviesdrive');
 const allanime = require('../src/indstream/providers/allanime');
 const hianime = require('../src/indstream/providers/hianime');
 const animeworld = require('../src/indstream/providers/animeworld');
+const play4u = require('../src/indstream/providers/play4u');
 const filehost = require('../src/indstream/filehost');
 const userStore = require('../src/indstream/userStore');
 
@@ -166,6 +167,7 @@ test('qualityText/normalizeSizeToken', function () {
   assert.strictEqual(util.qualityText('BluRay'), '');
   assert.strictEqual(util.normalizeSizeToken('65.95 GB'), '65.95GB');
   assert.strictEqual(util.normalizeSizeToken('450MB'), '450MB');
+  assert.strictEqual(util.normalizeSizeToken('5Mbps'), '');
 });
 test('parseSizeBytes reads declared sizes and leaves unknown empty', function () {
   assert.strictEqual(util.parseSizeBytes('65.95 GB'), Math.round(65.95 * 1024 * 1024 * 1024));
@@ -732,15 +734,26 @@ test('vidriftStreams builds stream objects from orionStreams', function () {
     evionUrl: '',
   };
   const out = vidrift._test.vidriftStreams(meta);
-  assert.strictEqual(out.length, 2);
+  assert.strictEqual(out.length, 1);
   assert.strictEqual(out[0].url, 'https://embed.vidrift.net/api/orion/a/master.m3u8');
   assert.strictEqual(out[0].type, 'hls');
   assert.strictEqual(out[0].height, 1080);
   assert.strictEqual(out[0].quality, '1080p');
   assert.strictEqual(out[0].language, 'Hindi');
   assert.strictEqual(out[0]._subtitleListUrl, '/api/orion/a/subtitles.json');
-  assert.strictEqual(out[1].language, 'Original');
-  assert.strictEqual(out[1].height, 480);
+});
+test('sourceStreams derives height from the url segment and drops 480p', function () {
+  const out = vidrift._test.sourceStreams({ maxRes: 720, streams: [
+    { name: 'Multi-audio', url: '/480/index_287.m3u8' },
+    { name: 'Multi-audio', url: '/720/index_287.m3u8' },
+  ] });
+  assert.strictEqual(out.length, 1);
+  assert.strictEqual(out[0].height, 720);
+  assert.strictEqual(out[0].language, 'Multi');
+});
+test('vidriftLabel reads declared multi-audio names', function () {
+  assert.strictEqual(vidrift._test.vidriftLabel('Multi-audio'), 'Multi');
+  assert.strictEqual(vidrift._test.vidriftLabel('Orion · Tamil'), 'Tamil');
 });
 test('vidriftStreams falls back to evionUrl', function () {
   const meta = { orionStreams: [], evionUrl: 'https://cdn.example.com/master.m3u8' };
@@ -978,6 +991,12 @@ test('streamsOf drops tiny declared-size preview clips and never relabels them v
   const real = { ok: true, streams: [{ url: 'https://cdn.example.com/real.mp4', resolution: 720, size: 500000000 }] };
   assert.strictEqual(netmirror._test.streamsOf(real, '').length, 1);
 });
+test('streamsOf drops unknown-height and text-size preview entries', function () {
+  assert.strictEqual(netmirror._test.streamsOf({ ok: true, streams: [{ url: 'https://cdn.example.com/a.mp4' }] }, '').length, 0);
+  assert.strictEqual(netmirror._test.streamsOf({ ok: true, streams: [{ url: 'https://cdn.example.com/a.mp4', resolution: 1080, size: '800 KB' }] }, '').length, 0);
+  assert.strictEqual(netmirror._test.streamsOf({ ok: true, mp4: 'https://cdn.example.com/p.mp4', resolution: 1080, size: 824720 }, '').length, 0);
+  assert.strictEqual(netmirror._test.streamsOf({ ok: true, mp4: 'https://cdn.example.com/p.mp4', resolution: 1080, size: 900000000 }, '').length, 1);
+});
 test('dubSpecs accepts a parsed variants object', function () {
   const out = netmirror._test.dubSpecs({ variants: [{ dubSubjectId: '2', language: 'Hindi dub', isOriginal: false, detailPath: 'd' }] });
   assert.deepStrictEqual(out, [{ sid: '2', dp: 'd', label: 'Hindi' }]);
@@ -1134,6 +1153,88 @@ test('pixelApi converts share links to direct downloads', function () {
   assert.strictEqual(vegamovies._test.pixelApi('https://pixeldrain.dev/api/file/abc123?download'), 'https://pixeldrain.dev/api/file/abc123?download');
   assert.strictEqual(vegamovies._test.pixelApi('https://example.com/u/abc123'), '');
 });
+test('groupPicks keeps one direct per heading group', function () {
+  const g1 = { heading: 'A title 1080p [2GB]' };
+  const g2 = { heading: 'A title 720p [1GB]' };
+  const picks = vegamovies._test.groupPicks([
+    { group: g1, url: 'https://video-downloads.googleusercontent.com/aaa' },
+    { group: g1, url: 'https://bucket.example/bbb?token=1' },
+    { group: g2, url: 'https://pixeldrain.dev/api/file/ccc?download' },
+  ], {});
+  assert.strictEqual(picks.length, 2);
+  assert.strictEqual(picks[0].url, 'https://video-downloads.googleusercontent.com/aaa');
+  assert.strictEqual(picks[1].group, g2);
+});
+test('groupPicks skips archives and already-seen files', function () {
+  const g1 = { heading: 'A title 1080p [2GB]' };
+  const g2 = { heading: 'A title 1080p [2GB]' };
+  const picks = vegamovies._test.groupPicks([
+    { group: g1, url: 'https://bucket.example/movie.zip?token=1' },
+    { group: g1, url: 'https://bucket.example/movie.mkv?token=1' },
+    { group: g2, url: 'https://other.example/movie.mkv?sig=2' },
+    { group: g2, url: 'https://other.example/movie2.mkv?sig=2' },
+  ], {});
+  assert.strictEqual(picks.length, 2);
+  assert.strictEqual(picks[0].url, 'https://bucket.example/movie.mkv?token=1');
+  assert.strictEqual(picks[1].url, 'https://other.example/movie2.mkv?sig=2');
+});
+
+section('play4u');
+test('paDecode decodes sealed stream urls', function () {
+  const sealed = 'pa!~GBVABV5JW10DFB9EHBYAAUgSWBFPQhxdXAYTCwYIAiQnCFgfQ3o1G0Q-ZEAkEyIGPkUbNFE4HgN8O1JmEmJEGSUcODoZQiwiCWIDUgI1fiBkQwNDAlQKYhsnPh4ZIVA5Dn8QQRo7Q1IpAX4WBiULa0Z5GgZEIRkmJTw2Jyx7ChQzAxwlckIlUBZMNgAnJAwlfwFcBj0DHEI';
+  assert.strictEqual(
+    play4u._test.paDecode(sealed),
+    'https://furiosamedia.vip/range/WBi425KEzpKI3PaGgShhQ0T3uMK3RgO7mWyYW41ICeOucrTJUI0w1g5gOhB_r4WaIoKeliO17HlSecDgF0HjgpT4UQNSFAVyqRo1SC2DdcaEtUAmHRr9gQ.js'
+  );
+});
+test('paDecode passes plain urls and rejects junk', function () {
+  assert.strictEqual(play4u._test.paDecode('https://cdn.example.com/x.m3u8'), 'https://cdn.example.com/x.m3u8');
+  assert.strictEqual(play4u._test.paDecode(''), '');
+  assert.strictEqual(play4u._test.paDecode(null), '');
+  assert.strictEqual(play4u._test.paDecode('pa!~%%%not-base64%%%'), '');
+  assert.strictEqual(play4u._test.paDecode('/relative/path.m3u8'), '');
+});
+test('streamUrls extracts and decodes page urls', function () {
+  const sealed = 'pa!~GBVABV5JW10DFB9EHBYAAUgSWBFPQhxdXAYTCwYIAiQnCFgfQ3o1G0Q-ZEAkEyIGPkUbNFE4HgN8O1JmEmJEGSUcODoZQiwiCWIDUgI1fiBkQwNDAlQKYhsnPh4ZIVA5Dn8QQRo7Q1IpAX4WBiULa0Z5GgZEIRkmJTw2Jyx7ChQzAxwlckIlUBZMNgAnJAwlfwFcBj0DHEI';
+  const html = '{"streams":[{"m3u8_url":"' + sealed + '"},{"m3u8_url":"https://cdn.example.com/y.m3u8"},{"m3u8_url":"https://cdn.example.com/y.m3u8"}]}';
+  const urls = play4u._test.streamUrls(html);
+  assert.strictEqual(urls.length, 2);
+  assert.ok(urls[0].indexOf('https://furiosamedia.vip/range/') === 0);
+  assert.strictEqual(urls[1], 'https://cdn.example.com/y.m3u8');
+  assert.strictEqual(play4u._test.streamUrls('<html></html>').length, 0);
+  assert.strictEqual(play4u._test.streamUrls(null).length, 0);
+});
+test('subtitleTracks reads subtitle media tags', function () {
+  const master = [
+    '#EXTM3U',
+    '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="Hindi",LANGUAGE="hi",URI="audio/hi.m3u8"',
+    '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="s",NAME="English",LANGUAGE="en",URI="subs/en.m3u8"',
+    '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="s",NAME="English",LANGUAGE="en",URI="subs/en.m3u8"',
+  ].join('\n');
+  const subs = play4u._test.subtitleTracks(master, 'https://cdn.example.com/master.m3u8');
+  assert.strictEqual(subs.length, 1);
+  assert.strictEqual(subs[0].url, 'https://cdn.example.com/subs/en.m3u8');
+  assert.strictEqual(subs[0].lang, 'en');
+  assert.strictEqual(subs[0].label, 'English');
+});
+
+test('tvGroupFits rejects season packs and other seasons', function () {
+  assert.strictEqual(vegamovies._test.tvGroupFits('Show Season 2 Complete 720p [1.7GB]', 1, 1), false);
+  assert.strictEqual(vegamovies._test.tvGroupFits('Show Season 1 - 2 Complete 1080p', 1, 1), false);
+  assert.strictEqual(vegamovies._test.tvGroupFits('Show (Season 1) S01E01 720p', 1, 1), true);
+  assert.strictEqual(vegamovies._test.tvGroupFits('Season 1 Episode 5 1080p', 1, 5), true);
+  assert.strictEqual(vegamovies._test.tvGroupFits('Season 5 Vol 2 (Episodes 5 + 7) 1080p', 5, 7), true);
+  assert.strictEqual(vegamovies._test.tvGroupFits('Season 5 Vol 2 (Episodes 5 + 7) 1080p', 5, 6), false);
+  assert.strictEqual(vegamovies._test.tvGroupFits('Show 720p [2.5GB]', 1, 1), true);
+});
+test('rankSearch keeps the fitted season post ahead of spin-offs', function () {
+  const hits = [
+    { title: "Download Stranger Things: Tales from '85 (Season 1 - 2) Dual Audio", url: 'https://x/spinoff/', category: ['Season 1 - 2'] },
+    { title: 'Download Stranger Things (Season 1) Complete Dual Audio Hindi', url: 'https://x/s1/', category: ['Season 1'] },
+  ];
+  const out = vegamovies._test.rankSearch(hits, 'Stranger Things', '2016', 'tv', 1);
+  assert.strictEqual(out[0].url, 'https://x/s1/');
+});
 
 section('wecollege');
 test('doubleEncode encodes title twice', function () {
@@ -1202,10 +1303,11 @@ test('repeated 403s trip the throttle but a success resets it', function () {
 });
 
 section('vidlink');
-test('parseEncodedId rejects junk and accepts upstream ids', function () {
-  assert.strictEqual(vidlink._test.parseEncodedId('{"result":"abcdefghijklmnop"}'), 'abcdefghijklmnop');
-  assert.strictEqual(vidlink._test.parseEncodedId('not json'), '');
-  assert.strictEqual(vidlink._test.parseEncodedId('null'), '');
+test('vidlinkToken seals the media id with the timestamp', function () {
+  assert.strictEqual(
+    vidlink._test.vidlinkToken('27205', 1700000000),
+    'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAZPp6-1CH1nG83sMBmp91BsKECs54QFYZ2aEZeaY'
+  );
 });
 test('toStreams maps qualities and captions without faking audio', function () {
   const json = {
@@ -1220,31 +1322,28 @@ test('toStreams maps qualities and captions without faking audio', function () {
       ],
     },
   };
-  const out = vidlink._test.toStreams(json);
+  const out = vidlink._test.toStreams(json, 'https://vidlink.pro/movie/27205');
   assert.strictEqual(out.length, 2);
   assert.strictEqual(out[0].height, 1080);
   assert.strictEqual(out[1].type, 'hls');
   assert.strictEqual(out[0].language, '');
   assert.ok(out[0].subtitles.length >= 1);
-  assert.strictEqual(out[0].headers.referer, 'https://filmboom.top/');
+  assert.strictEqual(out[0].headers.Referer, 'https://filmboom.top/');
+  assert.strictEqual(out[1].headers['User-Agent'], 'ExoPlayer');
 });
 test('toStreams returns empty for missing stream data', function () {
-  assert.deepStrictEqual(vidlink._test.toStreams(null), []);
-  assert.deepStrictEqual(vidlink._test.toStreams({ stream: { qualities: {} } }), []);
+  assert.deepStrictEqual(vidlink._test.toStreams(null, 'https://vidlink.pro/movie/1'), []);
+  assert.deepStrictEqual(vidlink._test.toStreams({ stream: { qualities: {} } }, 'https://vidlink.pro/movie/1'), []);
 });
-test('toStreams drops non-media pages and proxies signed media links', function () {
+test('toStreams keeps direct signed links and drops sub-720 rungs', function () {
   const out = vidlink._test.toStreams({ stream: { qualities: {
-    '1080': { type: 'mp4', requiresProxy: true, url: 'https://bcdn.example.com/a.mp4?sign=abc&t=1&foo=bar', headers: {} },
-    '720': { type: 'mp4', requiresProxy: false, url: 'https://www.example.net/movie-title--hmp4.htm', headers: {} },
-    '480': { type: 'mp4', requiresProxy: false, url: 'https://www.example.net/info/title-1-480P', headers: {} },
-  } } });
-  assert.strictEqual(out.length, 1);
-  assert.ok(out[0].url.indexOf('https://surge.flooderrr.store/mp/a.mp4?') === 0);
-  assert.ok(out[0].url.indexOf('sign=abc') >= 0);
-  assert.ok(out[0].url.indexOf('foo=bar') < 0);
-  const decoded = decodeURIComponent(out[0].url);
-  assert.ok(decoded.indexOf('"Referer":"https://vidlink.pro/"') >= 0);
-  assert.ok(decoded.indexOf('host=https://bcdn.example.com') >= 0);
+    '1080': { type: 'mp4', url: 'https://bcdn.example.com/a.mp4?sign=abc&t=1', headers: {}, language: 'Hindi' },
+    '720': { type: 'mp4', url: 'https://bcdn.example.com/b.mp4?sign=def&t=2', headers: {} },
+    '480': { type: 'mp4', url: 'https://bcdn.example.com/c.mp4?sign=ghi&t=3', headers: {} },
+  } } }, 'https://vidlink.pro/movie/1');
+  assert.strictEqual(out.length, 2);
+  assert.strictEqual(out[0].url, 'https://bcdn.example.com/a.mp4?sign=abc&t=1');
+  assert.strictEqual(out[0].language, 'Hindi');
 });
 
 section('gdmirror');
@@ -1359,6 +1458,23 @@ test('archiveItems groups nested HubCloud links by episode', function () {
   assert.strictEqual(ep2[0].links.length, 1);
   assert.strictEqual(moviesdrive._test.archiveItems(markup, 'tv', 1, 3).length, 0);
 });
+test('usableFile rejects landing hosts and postGroups keeps graph links', function () {
+  assert.strictEqual(moviesdrive._test.usableFile({ url: 'https://transfer.it/t/abc123' }), false);
+  assert.strictEqual(moviesdrive._test.usableFile({ url: 'https://pixeldrain.dev/api/file/abc123?download' }), true);
+  const markup =
+    '<h5>A title 720p [1GB]</h5>' +
+    '<p><a href="https://graph.example.workers.dev/Download-A-720p">Download Now</a></p>';
+  const groups = moviesdrive._test.postGroups(markup);
+  assert.strictEqual(groups.length, 1);
+  assert.strictEqual(groups[0].graph, true);
+  const items = moviesdrive._test.graphItems(
+    '<a href="https://hubcloud.one/video/xyz789">HubCloud</a>',
+    { heading: 'A title 720p [1GB]', label: 'Download Now', height: 720 },
+    'movie', 0, 0
+  );
+  assert.strictEqual(items.length, 1);
+  assert.strictEqual(items[0].links[0].href, 'https://hubcloud.one/video/xyz789');
+});
 
 section('allanime');
 test('pickShow matches titles and aliases only above threshold', function () {
@@ -1407,10 +1523,10 @@ test('providerStreams maps links and hls but drops known low quality', function 
     { link: 'https://cdn.example.com/b.mp4', resolutionStr: '480' },
   ], hls: { url: 'https://cdn.example.com/master.m3u8' } };
   const out = allanime._test.providerStreams(json, 'Default');
-  assert.strictEqual(out.length, 2);
+  assert.strictEqual(out.length, 1);
   assert.strictEqual(out[0].height, 720);
   assert.strictEqual(out[0].type, 'hls');
-  assert.strictEqual(out[1].language, '');
+  assert.strictEqual(out[0].language, '');
 });
 
 section('hianime');
@@ -1444,9 +1560,9 @@ test('parseServerItems and pickServers prefer declared player lanes', function (
   assert.strictEqual(parsed.length, 3);
   const picked = hianime._test.pickServers(parsed);
   assert.strictEqual(picked.length, 3);
-  assert.strictEqual(picked[0].name, 'ZokoAnime');
   assert.strictEqual(picked[0].type, 'sub');
-  assert.strictEqual(picked[2].name, 'HD-1');
+  assert.strictEqual(picked[1].type, 'sub');
+  assert.strictEqual(picked[2].type, 'dub');
 });
 test('embedInfo decodes the player config and keeps subtitles separate from audio', function () {
   const key = 'otaku-embed-v1';
@@ -1649,7 +1765,7 @@ test('registry contract', function () {
   const ids = {};
   assert.deepStrictEqual(
     providers.PROVIDERS.map(function (provider) { return provider.id; }),
-    ['hdhub', 'vidrift', 'moviebox', 'hub4k', 'netmirror', 'vegamovies', 'vidy', 'vidlink', 'gdmirror', 'moviesdrive', 'allanime', 'hianime', 'animeworld', 'vidrock', 'toonix']
+    ['hdhub', 'vidrift', 'moviebox', 'hub4k', 'netmirror', 'vegamovies', 'vidy', 'vidlink', 'gdmirror', 'moviesdrive', 'allanime', 'hianime', 'animeworld', 'vidrock', 'toonix', 'play4u']
   );
   providers.PROVIDERS.forEach(function (provider) {
     assert.ok(provider.id, 'missing id');

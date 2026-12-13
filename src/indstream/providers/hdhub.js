@@ -10,7 +10,7 @@ const BASE = 'https://hdhub.thevolecitor.qzz.io';
 // These hosts serve HTML file pages, not media; the player cannot use them.
 const FILE_PAGE_RE = /(?:^|\/\/)(?:[^/]+\.)?(?:hubdrive|hubcloud|hubcdn|gdrive)[^/]*\.[a-z]{2,}(?:\/|\?|$)/i;
 // Drive and pixeldrain links expire or hit quotas; some HLS edges reject hotlinks.
-const VERIFY_RE = /googleusercontent\.com|pixeldrain\.|cloudwindow-route\./i;
+const VERIFY_RE = /googleusercontent\.com|pixeldrain\.|cloudwindow-route\.|qzz\.io/i;
 
 // The addon tags each release with the catalog it came from as the trailing
 // "Host | Source" token; release group tags can point somewhere else.
@@ -54,7 +54,7 @@ module.exports = {
   toggle: {
     key: 'sourceHdhub',
     label: 'HdHub4u',
-    description: 'Addon aggregating HdHub4u and 4KHDHub release pages. Streams are tagged with their actual source.',
+    description: 'Release pages with tagged sources and verified streams.',
   },
 
   async resolve(ctx) {
@@ -65,13 +65,12 @@ module.exports = {
 
     const kind = type === 'tv' || type === 'series' ? 'series' : 'movie';
     const url = BASE + '/stream/' + kind + '/' + pathId + '.json';
-    const json = await net.getJson(url, { timeoutMs: ctx.timeoutMs });
+    const json = await net.getJson(url, { timeoutMs: ctx.timeoutMs, deadline: ctx.deadline, signal: ctx.signal });
     if (!json || !Array.isArray(json.streams)) return [];
 
     const out = [];
     const seenUrl = {};
-    const seenMeta = {};
-    const seenFile = {};
+    const seenPath = {};
     json.streams.forEach(function (s) {
       if (!s || !s.url) return;
       const name = String(s.name || '');
@@ -84,16 +83,10 @@ module.exports = {
       const size = util.normalizeSizeToken(desc);
       const isHls = /m3u8/i.test(s.url) || /resolve\/cj/i.test(s.url);
 
-      const path = String(s.url).split('#')[0].split('?')[0];
-      const file = path.slice(path.lastIndexOf('/') + 1).toLowerCase();
-      const metaKey = height > 0 && size ? height + '|' + size + '|' + language : '';
-      if (seenUrl[s.url] || (file && seenFile[file]) || (metaKey && seenMeta[metaKey])) {
-        if (file) seenFile[file] = true;
-        return;
-      }
+      const path = String(s.url).split('#')[0].split('?')[0].toLowerCase();
+      if (seenUrl[s.url] || seenPath[path]) return;
       seenUrl[s.url] = true;
-      if (file) seenFile[file] = true;
-      if (metaKey) seenMeta[metaKey] = true;
+      seenPath[path] = true;
 
       out.push({
         provider: sourceOf(name + ' ' + desc),
@@ -114,7 +107,6 @@ module.exports = {
       deadline: ctx.deadline,
       concurrency: 8,
     });
-    if (live.length) await tmdb.awaitMeta(ctx, 400);
     ctx.log('hdhub: ' + live.length + ' streams');
     return live;
   },
@@ -127,7 +119,7 @@ async function streamPath(ctx) {
   } else if (ctx.tmdbId) {
     id = 'tmdb:' + ctx.tmdbId;
   } else {
-    const meta = await tmdb.awaitMeta(ctx, 1000);
+    const meta = await tmdb.awaitMeta(ctx, 2000);
     const imdbId = (meta && meta.imdbId) || ctx.imdbId || '';
     if (imdbId) id = 'tt' + String(imdbId).replace(/^tt/i, '');
     else if (meta && meta.id) id = 'tmdb:' + meta.id;
