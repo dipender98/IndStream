@@ -3,6 +3,7 @@
 const http = require('../http');
 const util = require('../util');
 const tmdb = require('../tmdb');
+const streamProbe = require('../probe');
 
 const BASE = 'https://toonix.bond';
 const REFERER = BASE + '/';
@@ -271,11 +272,23 @@ async function extract(net, html, title, deadline) {
     return stream;
   });
   const seenDisplay = {};
-  return verified.filter(function (stream) {
+  const deduped = verified.filter(function (stream) {
     if (!stream) return false;
     const key = stream.height + '|' + (stream.language || '');
     if (seenDisplay[key]) return false;
     seenDisplay[key] = true;
     return true;
   });
+  const checked = await http.parallelMap(deduped, 4, function (stream) {
+    if (!/workers\.dev/i.test(stream.url)) return stream;
+    return streamProbe.verifyLink(net, stream.url, stream.headers, {
+      timeoutMs: 2500,
+      deadline: deadline,
+    }).then(function (state) {
+      return state === false ? null : stream;
+    }, function () {
+      return stream;
+    });
+  });
+  return checked.filter(Boolean);
 }

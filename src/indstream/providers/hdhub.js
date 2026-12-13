@@ -10,7 +10,7 @@ const BASE = 'https://hdhub.thevolecitor.qzz.io';
 // These hosts serve HTML file pages, not media; the player cannot use them.
 const FILE_PAGE_RE = /(?:^|\/\/)(?:[^/]+\.)?(?:hubdrive|hubcloud|hubcdn|gdrive)[^/]*\.[a-z]{2,}(?:\/|\?|$)/i;
 // Drive and pixeldrain links expire or hit quotas; some HLS edges reject hotlinks.
-const VERIFY_RE = /googleusercontent\.com|pixeldrain\.|cloudwindow-route\.|qzz\.io/i;
+const VERIFY_RE = /googleusercontent\.com|pixeldrain\.|cloudwindow-route\.|qzz\.io|r2\.cloudflarestorage\.com/i;
 
 // The addon tags each release with the catalog it came from as the trailing
 // "Host | Source" token; release group tags can point somewhere else.
