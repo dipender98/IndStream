@@ -135,8 +135,8 @@ async function probeStream(stream, ctx) {
   const wantQuality = s.probeQuality === true &&
     (!finalize.streamHeight(stream) || !String(stream.language || '').trim());
   const url = String((stream && stream.url) || '');
-  const isDash = stream.type === 'dash' || url.indexOf('.mpd') >= 0;
-  const isHls = stream.type === 'hls' || url.indexOf('.m3u8') >= 0;
+  const isDash = stream.type === 'dash' || /\.mpd(?:[?#]|$)/i.test(url);
+  const isHls = stream.type === 'hls' || /\.m3u8(?:[?#]|$)/i.test(url);
   const isMp4 = !isDash && !isHls && (stream.type === 'mp4' || /\.(mp4|mkv|mov|webm)(?:[?#]|$)/i.test(url));
   const wantSeek = s.hideNonSeekable === true && stream.seekable !== false && (isDash || isHls || isMp4);
   if (!wantQuality && !wantSeek) return stream;
@@ -151,7 +151,7 @@ async function probeStream(stream, ctx) {
     if (ok !== null) stream.seekable = ok;
     return stream;
   }
-  if (!isDash && !isHls && url.indexOf('.m3u8') < 0 && url.indexOf('.mpd') < 0) return stream;
+  if (!isDash && !isHls && !/\.m3u8(?:[?#]|$)/i.test(url) && !/\.mpd(?:[?#]|$)/i.test(url)) return stream;
 
   let text = await http.getText(url, {
     timeoutMs: 3000,

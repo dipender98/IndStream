@@ -25,6 +25,10 @@ module.exports = {
   async resolve(ctx) {
     const net = ctx.http || http;
     const meta = await tmdb.awaitMeta(ctx, 2000);
+    if (meta && meta.hasGenres && !meta.isAnime) {
+      ctx.log('toonix: not animation, skipping');
+      return [];
+    }
     const titles = [meta && meta.title, meta && meta.originalTitle]
       .filter(Boolean).map(String)
       .filter(function (value, index, arr) { return arr.indexOf(value) === index; });
@@ -39,9 +43,14 @@ module.exports = {
     const alive = function () { return !deadline || Date.now() < deadline; };
 
     let hit = null;
-    for (let ti = 0; ti < titles.length && !hit && alive(); ti += 1) {
-      const searchHtml = await net.getText(BASE + '/search?q=' + encodeURIComponent(titles[ti]), opts);
-      hit = pickCard(parseSearch(searchHtml), titles[ti], movie);
+    const searched = await http.parallelMap(titles, 2, function (title) {
+      if (!alive()) return null;
+      return net.getText(BASE + '/search?q=' + encodeURIComponent(title), opts).then(function (searchHtml) {
+        return pickCard(parseSearch(searchHtml), title, movie);
+      }, function () { return null; });
+    });
+    for (let ti = 0; ti < searched.length; ti += 1) {
+      if (searched[ti]) { hit = searched[ti]; break; }
     }
     if (!hit || !alive()) return [];
 

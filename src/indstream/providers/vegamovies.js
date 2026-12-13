@@ -141,7 +141,7 @@ module.exports = {
         out.push({
           provider: module.exports.name,
           url: pick.url,
-          type: 'mp4',
+          type: /\.m3u8(?:[?#]|$)/i.test(pick.url) ? 'hls' : /\.mpd(?:[?#]|$)/i.test(pick.url) ? 'dash' : 'mp4',
           quality: util.qualityLabel(h),
           height: h,
           language: groupAudioLabel(group.heading, audioOut),

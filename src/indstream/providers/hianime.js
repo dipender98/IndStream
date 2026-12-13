@@ -26,6 +26,10 @@ module.exports = {
   async resolve(ctx) {
     const net = ctx.http || http;
     const meta = await tmdb.awaitMeta(ctx, 2000);
+    if (meta && meta.hasGenres && !meta.isAnime) {
+      ctx.log('hianime: not animation, skipping');
+      return [];
+    }
     const titles = [meta && meta.title, meta && meta.originalTitle].filter(Boolean);
     if (!titles.length) {
       ctx.log('hianime: missing title, skipping');
@@ -238,7 +242,10 @@ function extractMediaUrls(text, base) {
 }
 
 function parseMaster(text, masterUrl) {
-  const lines = String(text == null ? '' : text).split(/\r?\n/);
+  const source = String(text == null ? '' : text);
+  const parsed = util.parseHlsMaster(source);
+  const language = (parsed.languages || []).join(', ');
+  const lines = source.split(/\r?\n/);
   const out = [];
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i].trim();
@@ -246,11 +253,11 @@ function parseMaster(text, masterUrl) {
     const uri = (lines[i + 1] || '').trim();
     if (!uri || uri.charAt(0) === '#') continue;
     const res = line.match(/RESOLUTION\s*=\s*(\d+)x(\d+)/i);
-    const height = res ? Number(res[2]) : 0;
+    const height = res ? util.resolutionHeight(res[1], res[2]) : 0;
     if (!height || height < 720) continue;
     const url = util.resolveUrl(masterUrl, uri);
     if (!/^https?:\/\//i.test(url)) continue;
-    out.push({ url: url, height: height });
+    out.push({ url: url, height: height, language: language });
   }
   return out;
 }
@@ -264,7 +271,7 @@ async function masterStreams(net, url, headers, options, subtitles, lane) {
       type: 'hls',
       quality: util.qualityLabel(variant.height),
       height: variant.height,
-      language: '',
+      language: variant.language || '',
       size: '',
       title: '',
       releaseText: lane || '',
@@ -300,7 +307,7 @@ async function resolveEmbed(net, server, options) {
     return [{
       provider: module.exports.name,
       url: url,
-      type: 'mp4',
+      type: /\.mpd(?:[?#]|$)/i.test(url) ? 'dash' : 'mp4',
       quality: util.qualityLabel(height),
       height: height,
       language: '',

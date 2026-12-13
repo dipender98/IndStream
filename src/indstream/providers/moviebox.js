@@ -496,7 +496,7 @@ function mobileStreamsFromDetail(detail, ref) {
       if (!rung || Number(rung.requireMemberType)) return;
       const url = String(rung.resourceLink || '');
       if (!url || isNoticeUrl(url)) return;
-      const height = Number(rung.resolution) || 0;
+      const height = streamHeight(rung);
       if (!height || util.isKnownBelowFloor(height, FLOOR)) return;
       const declaredBytes = util.parseSizeBytes(rung.size);
       if (declaredBytes > 0 && declaredBytes < MIN_STREAM_BYTES) return;
@@ -654,8 +654,8 @@ function streamHeight(entry) {
   const raw = entry && (entry.resolutions != null ? entry.resolutions : entry.resolution);
   const text = String(raw == null ? '' : raw).trim();
   if (!text) return 0;
-  const dims = text.match(/(\d{3,4})\s*[x*]\s*(\d{3,4})/i);
-  if (dims) return Number(dims[2]) || 0;
+  const dims = text.match(/(\d{3,4})\s*[x*\u00d7]\s*(\d{3,4})/i);
+  if (dims) return util.resolutionHeight(dims[1], dims[2]);
   return parseInt(text, 10) || util.parseHeight(text);
 }
 
@@ -729,7 +729,7 @@ async function webSubjectStreams(ref, baseHeaders, type, seasonKey, episodeKey, 
       if (dash) {
         const manifest = dashManifestFromPolicy(sign);
         if (manifest) finalUrl = manifest;
-        else if (rawUrl.indexOf('.mpd') < 0 || isNoticeUrl(rawUrl)) return;
+        else if (!/\.mpd(?:[?#]|$)/i.test(rawUrl) || isNoticeUrl(rawUrl)) return;
       } else if (isNoticeUrl(rawUrl)) {
         return;
       }
@@ -739,13 +739,13 @@ async function webSubjectStreams(ref, baseHeaders, type, seasonKey, episodeKey, 
       const declaredBytes = util.parseSizeBytes(s.size);
       if (declaredBytes > 0 && declaredBytes < MIN_STREAM_BYTES) return;
 
-      const isMpd = dash || finalUrl.indexOf('.mpd') >= 0 || rawUrl.indexOf('.mpd') >= 0;
+      const isMpd = dash || /\.mpd(?:[?#]|$)/i.test(finalUrl) || /\.mpd(?:[?#]|$)/i.test(rawUrl);
       const headers = { Referer: REFERER, 'User-Agent': http.DEFAULT_UA };
       if (cookie) headers.Cookie = cookie;
       const stream = {
         provider: module.exports.name,
         url: finalUrl,
-        type: isMpd ? 'dash' : finalUrl.indexOf('.m3u8') >= 0 ? 'hls' : 'mp4',
+        type: isMpd ? 'dash' : /\.m3u8(?:[?#]|$)/i.test(finalUrl) ? 'hls' : 'mp4',
         quality: util.qualityLabel(height),
         height: height,
         language: ref.language || '',

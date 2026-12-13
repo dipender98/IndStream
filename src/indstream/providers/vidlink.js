@@ -195,7 +195,7 @@ function toStreams(json, mediaPage) {
     if (!q || typeof q !== 'object') return;
     const url = String(q.url || '').trim();
     if (url.indexOf('http') !== 0) return;
-    const height = parseInt(key, 10) || 0;
+    const height = Number(key) || util.parseHeight(key);
     if (!height || height < FLOOR) return;
     const declared = String(q.type || '').toLowerCase();
     const type = declared === 'hls' || declared === 'm3u8' || /\.m3u8(?:[?#]|$)/i.test(url)

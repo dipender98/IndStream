@@ -176,7 +176,7 @@ function balancedObject(text, start) {
 function sourceStreams(json) {
   const out = [];
   const arr = Array.isArray(json && json.streams) ? json.streams : [];
-  const declared = Number(json && json.maxRes) || 0;
+  const declared = Number(json && json.maxRes) || util.parseHeight(json && json.maxRes);
   arr.forEach(function (s) {
     if (!s || typeof s !== 'object') return;
     const rel = String(s.url || s.proxyUrl || '').trim();
@@ -185,7 +185,8 @@ function sourceStreams(json) {
     let height = 0;
     const rungs = Array.isArray(s.rungs) ? s.rungs : [];
     rungs.forEach(function (rung) {
-      const h = Number(rung && rung.height) || 0;
+      const h = util.resolutionHeight(rung && rung.width, rung && rung.height) ||
+        util.parseHeight(rung && rung.height) || 0;
       if (h > height) height = h;
     });
     if (!height) {
@@ -222,7 +223,8 @@ function vidriftStreams(meta) {
     let height = 0;
     const rungs = Array.isArray(s.rungs) ? s.rungs : [];
     rungs.forEach(function (rung) {
-      const h = Number(rung && rung.height) || 0;
+      const h = util.resolutionHeight(rung && rung.width, rung && rung.height) ||
+        util.parseHeight(rung && rung.height) || 0;
       if (h > height) height = h;
     });
     if (!height) height = util.parseHeight(abs);
@@ -242,7 +244,7 @@ function vidriftStreams(meta) {
     out.push(stream);
   });
   const evion = meta && meta.evionUrl ? String(meta.evionUrl) : '';
-  if (!out.length && evion.indexOf('.m3u8') >= 0) {
+  if (!out.length && /\.m3u8(?:[?#]|$)/i.test(evion)) {
     out.push({
       provider: 'Vidrift',
       url: evion,

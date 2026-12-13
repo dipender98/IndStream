@@ -94,8 +94,12 @@ function releaseNameFromUrl(url) {
   return name.replace(/[_%+]/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
+function declaredHeight(raw) {
+  return Number(raw && raw.height) || util.parseHeight(raw && raw.height) || util.parseHeight(raw && raw.quality) || 0;
+}
+
 function resolutionOf(raw) {
-  const height = Number(raw && raw.height) || util.parseHeight(raw && raw.quality);
+  const height = declaredHeight(raw);
   if (height) return height + 'p';
   const quality = String(raw && raw.quality || '').trim();
   return /^\d{3,4}p$/i.test(quality) ? quality.toLowerCase() : (quality || 'Auto');
@@ -344,7 +348,7 @@ function renderGdrive(bits, raw, ctx) {
 }
 
 function renderMinimalistic(bits, raw, ctx) {
-  const is4k = Number(raw && raw.height) >= 2160 || /2160|4k|uhd/i.test(String(raw && raw.quality || ''));
+  const is4k = declaredHeight(raw) >= 2160 || /2160|4k|uhd/i.test(String(raw && raw.quality || ''));
   const name = is4k ? '✨ 4K' : '🧿' + bits.res;
   const lines = [];
   const media = joinPresent([
@@ -364,8 +368,8 @@ function renderMinimalistic(bits, raw, ctx) {
 }
 
 function renderPrism(bits, raw, ctx) {
-  const is4k = Number(raw && raw.height) >= 2160 || /2160|4k|uhd/i.test(String(raw && raw.quality || ''));
-  const is1080 = Number(raw && raw.height) === 1080 || /1080/i.test(String(raw && raw.quality || ''));
+  const is4k = declaredHeight(raw) >= 2160 || /2160|4k|uhd/i.test(String(raw && raw.quality || ''));
+  const is1080 = declaredHeight(raw) === 1080 || /1080/i.test(String(raw && raw.quality || ''));
   const name = is4k ? '🔥4K UHD' : is1080 ? '🚀 FHD' : '🚀 ' + bits.res;
   const epLong = episodeLong(ctx);
   const lines = [];
@@ -422,7 +426,7 @@ function renderTorrentioMinimalist(bits, raw, ctx) {
 
 function renderMediafusionPro(bits, raw, ctx) {
   const ep = episodeTag(ctx);
-  const is4k = Number(raw && raw.height) >= 2160 || /2160|4k|uhd/i.test(String(raw && raw.quality || ''));
+  const is4k = declaredHeight(raw) >= 2160 || /2160|4k|uhd/i.test(String(raw && raw.quality || ''));
   const lines = [];
   lines.push('🎬 ' + bits.title + (ep ? ' (' + ep + ')' : ''));
   const tokens = [bits.res]

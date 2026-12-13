@@ -86,6 +86,10 @@ function yearOf(meta) {
 function normalizeMeta(raw, type) {
   if (!raw) return null;
   const title = raw.title || raw.name || raw.original_title || raw.original_name || '';
+  const genreIds = (Array.isArray(raw.genres) ? raw.genres : [])
+    .map(function (genre) { return genre && genre.id; })
+    .concat(Array.isArray(raw.genre_ids) ? raw.genre_ids : [])
+    .filter(function (id) { return typeof id === 'number'; });
   return {
     id: raw.id,
     type: type,
@@ -99,15 +103,15 @@ function normalizeMeta(raw, type) {
     genres: (raw.genres || []).map(function (item) {
       return item && item.name ? item.name : '';
     }),
+    genreIds: genreIds,
+    hasGenres: genreIds.length > 0,
     imdbId: (raw.external_ids && raw.external_ids.imdb_id) || raw.imdb_id || '',
     seasons: raw.number_of_seasons || 0,
     episodes: raw.number_of_episodes || 0,
     poster: raw.poster_path ? 'https://image.tmdb.org/t/p/w500' + raw.poster_path : '',
     backdrop: raw.backdrop_path ? 'https://image.tmdb.org/t/p/w780' + raw.backdrop_path : '',
     popularity: raw.popularity || 0,
-    isAnime: (raw.genres || []).some(function (item) {
-      return item && item.id === 16;
-    }),
+    isAnime: genreIds.indexOf(16) >= 0,
   };
 }
 
@@ -127,8 +131,10 @@ async function fetchMeta(tmdbId, type, opts) {
 function firstFindResult(raw, type) {
   if (!raw) return null;
   const kind = type === 'tv' || type === 'series' ? 'tv' : 'movie';
-  const list = kind === 'tv' ? raw.tv_results : raw.movie_results;
-  return Array.isArray(list) && list.length ? list[0] : null;
+  const wanted = kind === 'tv' ? raw.tv_results : raw.movie_results;
+  if (Array.isArray(wanted) && wanted.length) return wanted[0];
+  const other = kind === 'tv' ? raw.movie_results : raw.tv_results;
+  return Array.isArray(other) && other.length ? other[0] : null;
 }
 
 async function findMetaByImdb(imdbId, type, opts) {
@@ -139,7 +145,12 @@ async function findMetaByImdb(imdbId, type, opts) {
   if (findCache[cacheKey]) return findCache[cacheKey];
   const raw = await apiGet('/find/' + id, { external_source: 'imdb_id' }, opts);
   const item = firstFindResult(raw, kind);
-  if (!item) return null;
+  if (!item) {
+    const episode = raw && Array.isArray(raw.tv_episode_results) ? raw.tv_episode_results[0] : null;
+    const showId = episode && (episode.show_id || episode.showId);
+    if (showId) return fetchMeta(showId, 'tv', opts);
+    return null;
+  }
   const meta = normalizeMeta(item, kind);
   if (!meta) return null;
   meta.imdbId = id;

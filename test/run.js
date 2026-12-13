@@ -76,6 +76,12 @@ test('parseHeight basics', function () {
   assert.strictEqual(util.parseHeight('720p HEVC'), 720);
   assert.strictEqual(util.parseHeight('480p'), 480);
   assert.strictEqual(util.parseHeight('600p'), 600);
+  assert.strictEqual(util.parseHeight('1920x1080'), 1080);
+  assert.strictEqual(util.parseHeight('1920x800'), 1080);
+  assert.strictEqual(util.parseHeight('1280x720'), 720);
+  assert.strictEqual(util.resolutionHeight(1920, 800), 1080);
+  assert.strictEqual(util.resolutionHeight(1280, 720), 720);
+  assert.strictEqual(util.resolutionHeight(0, 720), 720);
 });
 test('qualityLabel', function () {
   assert.strictEqual(util.qualityLabel(2160), '4K');
@@ -210,6 +216,19 @@ test('parseHlsMaster reads heights and audio languages', function () {
   assert.deepStrictEqual(parsed.languages, ['Hindi', 'English']);
   assert.strictEqual(util.parseHlsMaster('not a playlist').height, 0);
 });
+test('parseHlsMaster treats letterboxed renditions as their width tier', function () {
+  const master = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=1920x800\nv1.m3u8\n';
+  assert.strictEqual(util.parseHlsMaster(master).height, 1080);
+});
+test('parseDashHeights normalizes letterboxed representations', function () {
+  const mpd = '<MPD><Period><AdaptationSet>' +
+    '<Representation width="1920" height="800" bandwidth="1000" />' +
+    '<Representation width="1280" height="720" bandwidth="500" />' +
+    '</AdaptationSet></Period></MPD>';
+  assert.strictEqual(util.parseDashHeights(mpd).height, 1080);
+  assert.strictEqual(util.parseDashHeights('<MPD height="1080" />').height, 1080);
+  assert.strictEqual(util.parseDashHeights('not a manifest').height, 0);
+});
 
 section('finalize');
 const FAKE_PROVIDERS = [
@@ -266,6 +285,50 @@ test('normalizeStream marks declared live streams as non-seekable', function () 
   );
   assert.strictEqual(stream.seekable, false);
   assert.strictEqual(finalize.finalizeStreams([stream], { hideNonSeekable: true }).length, 0);
+});
+test('normalizeStream exposes request headers as proxy headers', function () {
+  const stream = finalize.normalizeStream(
+    {
+      url: 'https://x/stream.m3u8',
+      quality: '1080p',
+      height: 1080,
+      headers: { Referer: ' https://x/', 'User-Agent': 'Agent', Empty: '  ' },
+    },
+    { id: 'fake', name: 'Fake' },
+    { settings: {} }
+  );
+  assert.deepStrictEqual(stream.behaviorHints.proxyHeaders.request, {
+    Referer: 'https://x/',
+    'User-Agent': 'Agent',
+  });
+  const bare = finalize.normalizeStream(
+    { url: 'https://x/plain.mp4', quality: '1080p', height: 1080 },
+    { id: 'fake', name: 'Fake' },
+    { settings: {} }
+  );
+  assert.strictEqual(bare.behaviorHints, undefined);
+  const relabelled = finalize.normalizeStream(
+    {
+      url: 'https://x/wrong-type.m3u8',
+      type: 'mp4',
+      quality: '1080p',
+      height: 1080,
+      headers: { Referer: 'https://x/' },
+      behaviorHints: { bingeGroup: 'g1' },
+    },
+    { id: 'fake', name: 'Fake' },
+    { settings: {} }
+  );
+  assert.strictEqual(relabelled.type, 'hls');
+  assert.strictEqual(relabelled.behaviorHints.bingeGroup, 'g1');
+  assert.strictEqual(relabelled.behaviorHints.proxyHeaders.request.Referer, 'https://x/');
+  const dims = finalize.normalizeStream(
+    { url: 'https://x/letterboxed.m3u8', height: '1920x800' },
+    { id: 'fake', name: 'Fake' },
+    { settings: {} }
+  );
+  assert.strictEqual(dims.height, 1080);
+  assert.strictEqual(dims.quality, '1080p');
 });
 test('isLiveManifest detects live and VOD playlists', function () {
   assert.strictEqual(streamProbe.isLiveManifest('#EXTM3U\n#EXT-X-PLAYLIST-TYPE:LIVE\n#EXTINF:6\nseg.ts', 'hls'), true);
@@ -803,6 +866,7 @@ test('sizeLabel formats bytes', function () {
 test('streamHeight reads resolutions', function () {
   assert.strictEqual(moviebox._test.streamHeight({ resolutions: '1080' }), 1080);
   assert.strictEqual(moviebox._test.streamHeight({ resolution: '1920x1080' }), 1080);
+  assert.strictEqual(moviebox._test.streamHeight({ resolution: '1920x800' }), 1080);
   assert.strictEqual(moviebox._test.streamHeight({}), 0);
 });
 test('cloudFrontCookie filters blanks', function () {
@@ -978,6 +1042,15 @@ test('streamsOf drops known streams below 720p', function () {
   const out = netmirror._test.streamsOf(root, '');
   assert.strictEqual(out.length, 1);
   assert.strictEqual(out[0].url, 'https://cdn.example.com/hd.mp4');
+});
+test('streamsOf normalizes width-height resolutions', function () {
+  const root = { ok: true, streams: [
+    { url: 'https://cdn.example.com/letterboxed.mp4', resolution: '1920x800', size: 900000000 },
+  ] };
+  const out = netmirror._test.streamsOf(root, '');
+  assert.strictEqual(out.length, 1);
+  assert.strictEqual(out[0].height, 1080);
+  assert.strictEqual(out[0].quality, '1080p');
 });
 test('streamsOf does not emit below-720p mp4 fallback', function () {
   const root = { ok: true, streams: [{ url: 'https://cdn.example.com/low.mp4', resolution: 480 }], mp4: 'https://cdn.example.com/low.mp4', resolution: 480 };
@@ -1335,6 +1408,13 @@ test('toStreams returns empty for missing stream data', function () {
   assert.deepStrictEqual(vidlink._test.toStreams(null, 'https://vidlink.pro/movie/1'), []);
   assert.deepStrictEqual(vidlink._test.toStreams({ stream: { qualities: {} } }, 'https://vidlink.pro/movie/1'), []);
 });
+test('toStreams normalizes width-height quality keys', function () {
+  const out = vidlink._test.toStreams({ stream: { qualities: {
+    '1920x800': { type: 'mp4', url: 'https://cdn.example.com/letterboxed.mp4' },
+    '1280x720': { type: 'mp4', url: 'https://cdn.example.com/720.mp4' },
+  } } }, 'https://vidlink.pro/movie/1');
+  assert.deepStrictEqual(out.map(function (s) { return s.height; }), [1080, 720]);
+});
 test('toStreams keeps direct signed links and drops sub-720 rungs', function () {
   const out = vidlink._test.toStreams({ stream: { qualities: {
     '1080': { type: 'mp4', url: 'https://bcdn.example.com/a.mp4?sign=abc&t=1', headers: {}, language: 'Hindi' },
@@ -1498,6 +1578,14 @@ test('cdnStreams builds direct media and drops known sub-720 tracks', function (
   assert.strictEqual(out[0].language, '');
   assert.strictEqual(out[0].type, 'mp4');
 });
+test('cdnStreams normalizes width-height resolutions', function () {
+  const info = { data: { episodeInfos: [{
+    vidInforssub: { vidPath: 'videos/sub/2.mp4', vidResolution: '1920x800' },
+  }] } };
+  const out = allanime._test.cdnStreams(info);
+  assert.strictEqual(out.length, 1);
+  assert.strictEqual(out[0].height, 1080);
+});
 test('parseSourceUrls accepts arrays and JSON strings', function () {
   const raw = JSON.stringify([{ sourceUrl: 'abc', sourceName: 'Default', priority: 2 }]);
   assert.deepStrictEqual(allanime._test.parseSourceUrls(raw), [
@@ -1527,6 +1615,14 @@ test('providerStreams maps links and hls but drops known low quality', function 
   assert.strictEqual(out[0].height, 720);
   assert.strictEqual(out[0].type, 'hls');
   assert.strictEqual(out[0].language, '');
+});
+test('providerStreams normalizes width-height resolutions', function () {
+  const json = { links: [
+    { link: 'https://cdn.example.com/letterboxed.mp4', resolutionStr: '1920x800' },
+  ] };
+  const out = allanime._test.providerStreams(json, 'Default');
+  assert.strictEqual(out.length, 1);
+  assert.strictEqual(out[0].height, 1080);
 });
 
 section('hianime');
@@ -1594,6 +1690,12 @@ test('parseMaster resolves variants and filters below 720', function () {
   assert.strictEqual(out.length, 1);
   assert.strictEqual(out[0].url, 'https://cdn.example.com/hls/720.m3u8');
   assert.strictEqual(out[0].height, 720);
+});
+test('parseMaster treats letterboxed renditions as their width tier', function () {
+  const master = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000,RESOLUTION=1920x800\n1080.m3u8\n';
+  const out = hianime._test.parseMaster(master, 'https://cdn.example.com/hls/index.m3u8');
+  assert.strictEqual(out.length, 1);
+  assert.strictEqual(out[0].height, 1080);
 });
 
 section('animeworld');
@@ -1667,6 +1769,12 @@ test('masterInfo declares audio only from renditions and resolves subtitle urls'
   assert.strictEqual(info.subtitles[0].url, 'https://play.example.com/hls/sub/en.vtt');
   assert.strictEqual(animeworld._test.masterInfo('<html>no playlist</html>', 'https://x/').height, 0);
 });
+test('masterInfo treats letterboxed renditions as their width tier', function () {
+  const master = '#EXTM3U\n' +
+    '#EXT-X-STREAM-INF:BANDWIDTH=2000,RESOLUTION=1920x800\n1080.m3u8';
+  const info = animeworld._test.masterInfo(master, 'https://play.example.com/hls/master.m3u8');
+  assert.strictEqual(info.height, 1080);
+});
 
 section('filehost');
 test('rotatorTarget decodes gateway blob', function () {
@@ -1721,6 +1829,8 @@ test('firstFindResult picks the requested media type', function () {
   assert.strictEqual(tmdb._test.firstFindResult(raw, 'movie').id, 27205);
   assert.strictEqual(tmdb._test.firstFindResult(raw, 'tv').id, 1399);
   assert.strictEqual(tmdb._test.firstFindResult(null, 'movie'), null);
+  assert.strictEqual(tmdb._test.firstFindResult({ movie_results: raw.movie_results, tv_results: [] }, 'tv').id, 27205);
+  assert.strictEqual(tmdb._test.firstFindResult({ movie_results: [], tv_results: [] }, 'tv'), null);
 });
 test('resolveMeta accepts numeric and tmdb-prefixed ids', async function () {
   const original = http.getJson;
@@ -1935,6 +2045,65 @@ test('racer aborts unfinished providers when it finishes', async function () {
   await new Promise(function (resolve) { setTimeout(resolve, 50); });
   assert.strictEqual(out.length, 1);
   assert.strictEqual(aborted, true);
+});
+test('racer finishes early instead of waiting out slow stragglers', async function () {
+  const providers = [];
+  for (let i = 0; i < 5; i += 1) {
+    providers.push({
+      id: 'p' + i,
+      name: 'P' + i,
+      raceTimeoutMs: 8000,
+      resolve: async function () {
+        return [
+          { url: 'https://example.com/' + i + 'a.m3u8' },
+          { url: 'https://example.com/' + i + 'b.m3u8' },
+        ];
+      },
+    });
+  }
+  providers.push({
+    id: 'straggler',
+    name: 'Straggler',
+    raceTimeoutMs: 8000,
+    resolve: function () { return new Promise(function () {}); },
+  });
+  providers.push({
+    id: 'straggler2',
+    name: 'Straggler2',
+    raceTimeoutMs: 8000,
+    resolve: function () { return new Promise(function () {}); },
+  });
+  const startedAt = Date.now();
+  const out = await racer.race(providers, { settings: {}, log: function () {} }, function (raw, provider) {
+    return { url: raw.url, provider: provider.name };
+  });
+  const elapsed = Date.now() - startedAt;
+  assert.strictEqual(out.length, 10);
+  assert.ok(elapsed < 2500, 'race took ' + elapsed + 'ms, stragglers were not cut');
+});
+test('racer status probes still wait for every provider', async function () {
+  const reported = [];
+  const providers = [
+    {
+      id: 'a', name: 'A', raceTimeoutMs: 1000,
+      resolve: async function () { return [{ url: 'https://example.com/a.m3u8' }]; },
+    },
+    {
+      id: 'b', name: 'B', raceTimeoutMs: 1000,
+      resolve: function () {
+        return new Promise(function (resolve) {
+          setTimeout(function () { resolve([{ url: 'https://example.com/b.m3u8' }]); }, 300);
+        });
+      },
+    },
+  ];
+  const out = await racer.race(providers, {
+    settings: {},
+    log: function () {},
+    onProviderResult: function (result) { reported.push(result.id); },
+  }, function (raw, provider) { return { url: raw.url, provider: provider.name }; });
+  assert.strictEqual(out.length, 2);
+  assert.deepStrictEqual(reported.sort(), ['a', 'b']);
 });
 
 section('factory');

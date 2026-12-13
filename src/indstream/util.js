@@ -97,6 +97,14 @@ function titleFits(query, candidate, year) {
   return TITLE_META_RE.test(rest);
 }
 
+// A letterboxed rendition belongs to its width's quality tier (1920x800 is 1080-class).
+function resolutionHeight(width, height) {
+  const w = Number(width) || 0;
+  const h = Number(height) || 0;
+  if (w <= 0) return h > 0 ? h : 0;
+  return Math.max(h, Math.round((w * 9) / 16));
+}
+
 function parseHeight(text) {
   const value = String(text == null ? '' : text);
   if (!value) return 0;
@@ -105,7 +113,9 @@ function parseHeight(text) {
   const byP = pMatch ? Number(pMatch[1]) : 0;
   const bySet = value.match(/\b(240|360|480|540|576|720|1080|1440|2160)\b/);
   const bySetNum = bySet ? Number(bySet[1]) : 0;
-  let height = Math.max(byP, bySetNum, fourK ? 2160 : 0);
+  const dimsMatch = value.match(/(\d{3,4})\s*[x\u00d7]\s*(\d{3,4})/i);
+  const byDims = dimsMatch ? resolutionHeight(dimsMatch[1], dimsMatch[2]) : 0;
+  let height = Math.max(byP, bySetNum, byDims, fourK ? 2160 : 0);
   if (height > 4320) height = 0;
   return height;
 }
@@ -281,7 +291,7 @@ function parseHlsMaster(text) {
     result.variants += 1;
     const resolution = line.match(/RESOLUTION=(\d+)x(\d+)/i);
     if (resolution) {
-      const height = Number(resolution[2]);
+      const height = resolutionHeight(resolution[1], resolution[2]);
       if (height > result.height) result.height = height;
     }
     const frameRate = line.match(/FRAME-RATE=([\d.]+)/i);
@@ -304,16 +314,28 @@ function parseHlsMaster(text) {
 }
 
 function parseDashHeights(text) {
+  const source = String(text || '');
   const result = { height: 0, languages: [] };
-  const re = /(?:height|resolutions?)=["']?(\d{3,4})["']?/gi;
+  const repRe = /<Representation\b[^>]*>/gi;
   let match;
-  while ((match = re.exec(String(text || '')))) {
-    const height = Number(match[1]);
+  while ((match = repRe.exec(source))) {
+    const tag = match[0];
+    const h = tag.match(/\bheight=["']?(\d{3,4})["']?/i);
+    if (!h) continue;
+    const w = tag.match(/\bwidth=["']?(\d{3,4})["']?/i);
+    const height = resolutionHeight(w ? w[1] : 0, h[1]);
     if (height >= 240 && height <= 4320 && height > result.height) result.height = height;
+  }
+  if (!result.height) {
+    const re = /(?:height|resolutions?)=["']?(\d{3,4})["']?/gi;
+    while ((match = re.exec(source))) {
+      const height = Number(match[1]);
+      if (height >= 240 && height <= 4320 && height > result.height) result.height = height;
+    }
   }
   const langRe = /(?:lang|language)=["']([a-zA-Z-]+)["']/gi;
   const langs = [];
-  while ((match = langRe.exec(String(text || '')))) langs.push(match[1]);
+  while ((match = langRe.exec(source))) langs.push(match[1]);
   result.languages = languageNames(langs.join(' '));
   return result;
 }
@@ -565,6 +587,7 @@ module.exports = {
   titleScore: titleScore,
   titleFits: titleFits,
   parseHeight: parseHeight,
+  resolutionHeight: resolutionHeight,
   qualityLabel: qualityLabel,
   isKnownBelowFloor: isKnownBelowFloor,
   languageNames: languageNames,

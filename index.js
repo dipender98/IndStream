@@ -1,7 +1,6 @@
 'use strict';
 
 const http = require('http');
-const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -36,171 +35,7 @@ const userStoreModule = require('./src/indstream/userStore');
 
 // Identical repeat requests (navigation back and forth) reuse the last
 // resolution briefly; signed links stay valid far longer than this window.
-const streamCache = streamCacheModule.createTtlCache({ ttlMs: 30000, maxEntries: 400 });
-
-// Some CDNs only serve media to requests carrying their Referer; clients that
-// drop stream headers then receive an HTML page instead of a manifest. Those
-// providers' streams are served through this signed proxy, which injects the
-// Referer server-side and rewrites playlist URIs back through itself.
-const PROXY_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
-const PROXY_TTL_SEC = 3600;
-const PROXY_PROVIDERS = { play4u: true, gdmirror: true };
-
-function proxySign(target, referer, exp) {
-  return crypto.createHmac('sha256', PROXY_SECRET).update(target + '|' + referer + '|' + exp).digest('hex').slice(0, 32);
-}
-
-function proxyUrlFor(base, target, referer) {
-  const exp = Math.floor(Date.now() / 1000) + PROXY_TTL_SEC;
-  const ref = String(referer || '');
-  const params = new URLSearchParams({
-    u: Buffer.from(String(target), 'utf8').toString('base64url'),
-    r: Buffer.from(ref, 'utf8').toString('base64url'),
-    e: String(exp),
-    s: proxySign(String(target), ref, exp),
-  });
-  return base + '/proxy/hls?' + params.toString();
-}
-
-function wrapProxiedStreams(base, streams) {
-  return (streams || []).map(function (stream) {
-    if (!stream || !PROXY_PROVIDERS[stream.providerId] || !stream.url) return stream;
-    const referer = (stream.headers && (stream.headers.Referer || stream.headers.referer)) || '';
-    return Object.assign({}, stream, { url: proxyUrlFor(base, stream.url, referer) });
-  });
-}
-
-function proxyTargetOk(target) {
-  let parsed;
-  try { parsed = new URL(String(target || '')); } catch (e) { return false; }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
-  const host = parsed.hostname.toLowerCase();
-  if (host === 'localhost' || host === '::1' || host.endsWith('.local')) return false;
-  return !/^(127\.|10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|0\.)/.test(host);
-}
-
-function rewriteManifest(text, sourceUrl, referer, base) {
-  return String(text).split(/\r?\n/).map(function (line) {
-    const trimmed = line.trim();
-    if (!trimmed) return line;
-    if (trimmed.charAt(0) === '#') {
-      return line.replace(/URI="([^"]+)"/g, function (whole, uri) {
-        let abs = uri;
-        try { abs = new URL(uri, sourceUrl).href; } catch (e) { return whole; }
-        return 'URI="' + proxyUrlFor(base, abs, referer) + '"';
-      });
-    }
-    let abs = trimmed;
-    try { abs = new URL(trimmed, sourceUrl).href; } catch (e) { return line; }
-    return proxyUrlFor(base, abs, referer);
-  }).join('\n');
-}
-
-function passthroughHeaders(headers) {
-  const out = { 'Cache-Control': 'no-store' };
-  ['content-type', 'content-length', 'content-range', 'accept-ranges', 'etag', 'last-modified'].forEach(function (k) {
-    if (headers && headers[k]) out[k] = headers[k];
-  });
-  return out;
-}
-
-function handleProxyHls(req, res, query) {
-  const target = Buffer.from(String((query && query.u) || ''), 'base64url').toString('utf8');
-  const referer = Buffer.from(String((query && query.r) || ''), 'base64url').toString('utf8');
-  const exp = String((query && query.e) || '');
-  const sig = String((query && query.s) || '');
-  const expected = proxySign(target, referer, exp);
-  const sigBuf = Buffer.from(sig, 'utf8');
-  const expBuf = Buffer.from(expected, 'utf8');
-  if (!target || !proxyTargetOk(target) || !/^\d+$/.test(exp) || Number(exp) < Math.floor(Date.now() / 1000) ||
-      sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
-    res.writeHead(403, { 'Content-Type': 'text/plain' });
-    res.end('forbidden');
-    return;
-  }
-  let current = target;
-  const attempt = function (redirectsLeft) {
-    const lib = current.indexOf('https:') === 0 ? https : http;
-    const headers = {
-      Referer: referer,
-      'User-Agent': req.headers['user-agent'] || httpLib.DEFAULT_UA,
-      Accept: '*/*',
-      'Accept-Encoding': 'identity',
-    };
-    if (req.headers.range) headers.Range = req.headers.range;
-    let up;
-    try {
-      up = lib.request(current, { headers: headers }, function (upRes) {
-        const status = upRes.statusCode || 502;
-        const location = upRes.headers.location;
-        if (status >= 300 && status < 400 && location && redirectsLeft > 0) {
-          upRes.resume();
-          try { current = new URL(location, current).href; } catch (e) {
-            res.writeHead(502, { 'Content-Type': 'text/plain' });
-            res.end('proxy error');
-            return;
-          }
-          attempt(redirectsLeft - 1);
-          return;
-        }
-        const chunks = [];
-        let total = 0;
-        let decided = false;
-        let rawMode = false;
-        const flushRawHead = function () {
-          if (!res.headersSent) res.writeHead(status, passthroughHeaders(upRes.headers));
-          chunks.forEach(function (c) { res.write(c); });
-          chunks.length = 0;
-        };
-        upRes.on('data', function (chunk) {
-          if (rawMode) { res.write(chunk); return; }
-          chunks.push(chunk);
-          total += chunk.length;
-          if (!decided && total >= 512) {
-            decided = true;
-            const isManifest = Buffer.concat(chunks).toString('utf8', 0, 512).trimStart().indexOf('#EXTM3U') === 0;
-            if (!isManifest) { rawMode = true; flushRawHead(); }
-          } else if (decided && total > 4194304) {
-            rawMode = true;
-            flushRawHead();
-          }
-        });
-        upRes.on('end', function () {
-          if (rawMode) { res.end(); return; }
-          const body = Buffer.concat(chunks);
-          const isManifest = body.toString('utf8', 0, Math.min(512, body.length)).trimStart().indexOf('#EXTM3U') === 0;
-          if (isManifest) {
-            const rewritten = rewriteManifest(body.toString('utf8'), current, referer, baseUrl(req));
-            res.writeHead(200, {
-              'Content-Type': 'application/vnd.apple.mpegurl',
-              'Content-Length': Buffer.byteLength(rewritten),
-              'Cache-Control': 'no-store',
-            });
-            res.end(rewritten);
-          } else {
-            if (!res.headersSent) res.writeHead(status, passthroughHeaders(upRes.headers));
-            res.end(body);
-          }
-        });
-        upRes.on('error', function () {
-          if (!res.headersSent) res.writeHead(502, { 'Content-Type': 'text/plain' });
-          res.end();
-        });
-      });
-    } catch (error) {
-      res.writeHead(502, { 'Content-Type': 'text/plain' });
-      res.end('proxy error');
-      return;
-    }
-    up.on('error', function () {
-      if (!res.headersSent) res.writeHead(502, { 'Content-Type': 'text/plain' });
-      res.end('proxy error');
-    });
-    req.on('close', function () { try { up.destroy(); } catch (e) { /* ignore */ } });
-    up.end();
-  };
-  attempt(3);
-}
+const streamCache = streamCacheModule.createTtlCache({ ttlMs: 120000, maxEntries: 400 });
 
 const ALL_PROVIDERS = [hdhub, vidrift, moviebox, hub4k, netmirror, vegamovies, vidy, vidlink, gdmirror, moviesdrive, allanime, hianime, animeworld, vidrock, toonix, play4u];
 
@@ -1068,11 +903,6 @@ async function handleRequest(req, res) {
     return;
   }
 
-  if (pathname === '/proxy/hls') {
-    handleProxyHls(req, res, query);
-    return;
-  }
-
   const { cfg, rest, token } = splitConfig(pathname);
 
   if (!cfg) {
@@ -1099,7 +929,7 @@ async function handleRequest(req, res) {
     }
     try {
       const streams = await getStreams(parsed.id, m[1], parsed.season, parsed.episode, cfg);
-      sendJson(res, 200, { streams: wrapProxiedStreams(baseUrl(req), streams) });
+      sendJson(res, 200, { streams: streams });
     } catch (err) {
       console.error('stream error:', err && err.message ? err.message : err);
       sendJson(res, 200, { streams: [] });

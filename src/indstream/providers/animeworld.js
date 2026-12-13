@@ -33,6 +33,9 @@ module.exports = {
   async resolve(ctx) {
     const net = ctx.http || http;
     const meta = await tmdb.awaitMeta(ctx, 2000);
+    if (meta && meta.hasGenres && !meta.isAnime) {
+      return [];
+    }
     if (meta && Array.isArray(meta.genres) && meta.genres.length &&
         !meta.genres.some(function (genre) { return /animation|anime/i.test(String(genre)); })) {
       return [];
@@ -317,7 +320,7 @@ function masterInfo(text, masterUrl) {
 
   const re = /#EXT-X-STREAM-INF:[^\n]*RESOLUTION=(\d+)x(\d+)/gi;
   while ((match = re.exec(source))) {
-    out.height = Math.max(out.height, Number(match[2]));
+    out.height = Math.max(out.height, util.resolutionHeight(match[1], match[2]));
   }
   return out;
 }

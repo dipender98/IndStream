@@ -318,7 +318,7 @@ function emit(out, seen, file, item, group, postTitle, pageUrl) {
   out.push({
     provider: module.exports.name,
     url: url,
-    type: /\.m3u8(\?|$)/i.test(url) ? 'hls' : /\.mpd(\?|$)/i.test(url) ? 'dash' : 'mp4',
+    type: /\.m3u8(?:[?#]|$)/i.test(url) ? 'hls' : /\.mpd(?:[?#]|$)/i.test(url) ? 'dash' : 'mp4',
     quality: util.qualityLabel(height),
     height: height,
     language: language,

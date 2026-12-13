@@ -192,7 +192,7 @@ module.exports = {
           stream: {
             provider: module.exports.name,
             url: file.url,
-            type: file.url.indexOf('.m3u8') >= 0 ? 'hls' : file.url.indexOf('.mpd') >= 0 ? 'dash' : 'mp4',
+            type: /\.m3u8(?:[?#]|$)/i.test(file.url) ? 'hls' : /\.mpd(?:[?#]|$)/i.test(file.url) ? 'dash' : 'mp4',
             quality: util.qualityLabel(util.parseHeight(qText || item.title)),
             height: util.parseHeight(qText || item.title),
             language: audio,

@@ -174,7 +174,7 @@ function cdnStreams(json, epNum) {
     if (!info || !info.vidPath) return;
     const path = String(info.vidPath);
     const url = /^https?:\/\//i.test(path) ? path : CDN + '/' + path.replace(/^\/+/, '');
-    const height = parseInt(info.vidResolution, 10) || 0;
+    const height = Number(info.vidResolution) || util.parseHeight(info.vidResolution);
     if (!height || height < 720) return;
     const language = util.languageLabel(info.lang || info.language || info.audio || '');
     out.push({
@@ -259,7 +259,7 @@ function providerStreams(json, sourceName) {
     links.forEach(function (link) {
       if (!link) return;
       const url = link.link || link.url;
-      push(url, parseInt(link.resolutionStr || link.resolution, 10) || util.parseHeight(String(url || '')), sourceName);
+      push(url, Number(link.resolutionStr || link.resolution) || util.parseHeight(link.resolutionStr || link.resolution) || util.parseHeight(String(url || '')), sourceName);
     });
   }
   if (json.hls) push(json.hls.url || json.hls.file, 0, sourceName);

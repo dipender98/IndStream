@@ -33,15 +33,20 @@ function race(providers, context, normalize) {
     const overallMs = Math.min(OVERALL_MAX_MS, Math.max.apply(null, caps) + 9000);
     const overallTimer = setTimeout(finish, overallMs);
     const startedAtAll = Date.now();
-    let lastSettleAt = startedAtAll;
-    // Stop waiting on stragglers once plenty of streams have landed and the
-    // remaining providers have gone quiet; status probes need every settle.
+    let lastProductiveAt = startedAtAll;
+    // Stop waiting on stragglers once enough streams have landed and the
+    // productive providers have gone quiet, or when only two providers are
+    // still out and a usable list already exists; status probes need every settle.
     const earlyFinish = !context.onProviderResult;
     const earlyTimer = earlyFinish ? setInterval(function () {
       if (finished) return;
       const now = Date.now();
-      if (now - startedAtAll >= 3000 && collected.length >= 10 && now - lastSettleAt >= 1000) finish();
-    }, 200) : null;
+      const elapsed = now - startedAtAll;
+      if (collected.length >= 10 && elapsed >= 1200 && now - lastProductiveAt >= 600) return finish();
+      if (collected.length >= 6 && elapsed >= 1000 && settled >= total - 2) return finish();
+      if (collected.length >= 5 && elapsed >= 1500 && settled >= total - 1) return finish();
+      if (collected.length >= 20 && elapsed >= 2000 && now - lastProductiveAt >= 400) return finish();
+    }, 100) : null;
     if (earlyTimer && typeof earlyTimer.unref === 'function') earlyTimer.unref();
 
     function finish() {
@@ -122,8 +127,8 @@ function race(providers, context, normalize) {
         }
         if (normalized.length) {
           Array.prototype.push.apply(collected, normalized);
+          lastProductiveAt = Date.now();
         }
-        lastSettleAt = Date.now();
         settle();
       });
     });

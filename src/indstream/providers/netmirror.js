@@ -225,7 +225,7 @@ function streamsOf(root, label) {
     if (!o || typeof o !== 'object') return;
     const url = String(o.url || '');
     if (url.indexOf('http') !== 0) return;
-    const height = Number(o.resolution) || 0;
+    const height = Number(o.resolution) || util.parseHeight(o.resolution);
     if (!height || height < MIN_HEIGHT) return;
     // Declared sizes far below this are preview clips, not the title.
     const bytes = util.parseSizeBytes(o.size);
@@ -233,7 +233,7 @@ function streamsOf(root, label) {
     out.push({
       provider: 'NetMirror',
       url: url,
-      type: url.indexOf('.m3u8') >= 0 ? 'hls' : 'mp4',
+      type: /\.m3u8(?:[?#]|$)/i.test(url) ? 'hls' : 'mp4',
       quality: util.qualityLabel(height),
       height: height,
       language: label || '',
@@ -243,7 +243,7 @@ function streamsOf(root, label) {
   });
   if (!out.length) {
     const mp4 = String(root.mp4 || '');
-    const mp4Height = Number(root.resolution) || 0;
+    const mp4Height = Number(root.resolution) || util.parseHeight(root.resolution);
     const alreadyListed = arr.some(function (o) {
       return o && String(o.url || '').split('?')[0] === mp4.split('?')[0];
     });
@@ -254,7 +254,7 @@ function streamsOf(root, label) {
       out.push({
         provider: 'NetMirror',
         url: mp4,
-        type: mp4.indexOf('.m3u8') >= 0 ? 'hls' : 'mp4',
+        type: /\.m3u8(?:[?#]|$)/i.test(mp4) ? 'hls' : 'mp4',
         quality: util.qualityLabel(height),
         height: height,
         language: label || '',

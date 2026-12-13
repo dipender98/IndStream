@@ -8,7 +8,7 @@ const FLOOR = 720;
 
 function streamHeight(stream) {
   if (!stream) return 0;
-  return Number(stream.height) || util.parseHeight(stream.quality);
+  return Number(stream.height) || util.parseHeight(stream.height) || util.parseHeight(stream.quality);
 }
 
 function qualityBucket(stream) {
@@ -36,11 +36,23 @@ function resolveQualityOrder(options) {
   return settings.DEFAULT_QUALITY_ORDER.slice();
 }
 
+function requestHeaders(raw) {
+  const headers = raw && raw.headers;
+  const out = {};
+  if (!headers || typeof headers !== 'object') return out;
+  Object.keys(headers).forEach(function (key) {
+    const name = String(key || '').trim();
+    const value = headers[key] == null ? '' : String(headers[key]).trim();
+    if (name && value) out[name] = value;
+  });
+  return out;
+}
+
 function normalizeStream(raw, provider, ctx) {
   if (!raw || !raw.url) return null;
   const url = String(raw.url);
-  const type = raw.type || (url.indexOf('.m3u8') >= 0 ? 'hls' : url.indexOf('.mpd') >= 0 ? 'dash' : 'mp4');
-  const declaredHeight = Number(raw.height) || 0;
+  const type = /\.m3u8(?:[?#]|$)/i.test(url) ? 'hls' : /\.mpd(?:[?#]|$)/i.test(url) ? 'dash' : (raw.type || 'mp4');
+  const declaredHeight = Number(raw.height) || util.parseHeight(raw.height) || 0;
   const quality = raw.quality || util.qualityLabel(declaredHeight);
   const height = declaredHeight || util.parseHeight(quality);
   const providerName = String((raw && raw.provider) || (provider && (provider.name || provider.id)) || '');
@@ -60,6 +72,14 @@ function normalizeStream(raw, provider, ctx) {
     providerId: provider.id || '',
     headers: raw.headers || {},
   };
+  const proxyHeaders = requestHeaders(raw);
+  const rawHints = raw.behaviorHints && typeof raw.behaviorHints === 'object' ? raw.behaviorHints : null;
+  if (rawHints || Object.keys(proxyHeaders).length) {
+    stream.behaviorHints = Object.assign({}, rawHints);
+    if (Object.keys(proxyHeaders).length) {
+      stream.behaviorHints.proxyHeaders = Object.assign({}, rawHints && rawHints.proxyHeaders, { request: proxyHeaders });
+    }
+  }
   if (Array.isArray(raw.subtitles) && raw.subtitles.length) {
     stream.subtitles = raw.subtitles;
   }
