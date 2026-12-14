@@ -6,9 +6,46 @@ try {
 } catch (error) {
   http2 = null;
 }
+const net = require('net');
+const tls = require('tls');
 
 const DEFAULT_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+// Optional egress proxy for outbound provider requests; direct when unset.
+let proxyDispatcher = null;
+let proxyTarget = null;
+(function initProxy() {
+  const raw = String(process.env.EGRESS_PROXY_URL || '').trim();
+  if (!raw) return;
+  let parsed;
+  try { parsed = new URL(raw); } catch (e) { return; }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return;
+  try {
+    proxyDispatcher = new (require('undici').ProxyAgent)(raw);
+  } catch (e) {
+    console.warn('provider egress proxy unavailable; using direct');
+    return;
+  }
+  let auth = null;
+  if (parsed.username) {
+    try {
+      const user = decodeURIComponent(parsed.username);
+      const pass = decodeURIComponent(parsed.password || '');
+      auth = 'Basic ' + Buffer.from(user + ':' + pass).toString('base64');
+    } catch (e) { /* ignore */ }
+  }
+  proxyTarget = {
+    protocol: parsed.protocol,
+    hostname: parsed.hostname,
+    port: Number(parsed.port) || (parsed.protocol === 'https:' ? 443 : 80),
+    auth: auth,
+  };
+})();
+
+function proxyEnabled() {
+  return !!proxyDispatcher;
+}
 
 function noop() {}
 
@@ -189,6 +226,7 @@ async function request(url, options) {
     redirect: 'follow',
   };
   if (guard.signal) init.signal = guard.signal;
+  if (proxyDispatcher) init.dispatcher = proxyDispatcher;
   if (opts.body != null) init.body = opts.body;
   if (opts.credentials) init.credentials = opts.credentials;
 
@@ -282,7 +320,7 @@ function postText(url, body, options) {
 // caller's headers (a stock browser UA can be the trigger for a 403).
 const h2Sessions = new Map();
 
-function h2SessionFor(origin) {
+function pooledH2Session(origin) {
   const hit = h2Sessions.get(origin);
   if (hit && !hit.session.destroyed && Date.now() - hit.usedAt < 120000) {
     hit.usedAt = Date.now();
@@ -292,13 +330,16 @@ function h2SessionFor(origin) {
     try { hit.session.destroy(); } catch (error) { /* ignore */ }
     h2Sessions.delete(origin);
   }
+  return null;
+}
+
+function trackH2Session(origin, session) {
   while (h2Sessions.size >= 32) {
     const oldest = h2Sessions.keys().next().value;
     const entry = h2Sessions.get(oldest);
     h2Sessions.delete(oldest);
     try { entry.session.destroy(); } catch (error) { /* ignore */ }
   }
-  const session = http2.connect(origin);
   if (typeof session.unref === 'function') session.unref();
   const entry = { session: session, usedAt: Date.now() };
   h2Sessions.set(origin, entry);
@@ -308,6 +349,135 @@ function h2SessionFor(origin) {
   session.on('error', evict);
   session.on('close', evict);
   return session;
+}
+
+function h2SessionFor(origin) {
+  const hit = pooledH2Session(origin);
+  if (hit) return hit;
+  return trackH2Session(origin, http2.connect(origin));
+}
+
+// Opens a socket to the origin through the configured proxy (CONNECT, then
+// TLS for https origins) so HTTP/2 sessions can share the proxied egress.
+function proxyTunnelSocket(origin, timeoutMs) {
+  return new Promise(function (resolve, reject) {
+    const target = new URL(origin);
+    const secureTarget = target.protocol === 'https:';
+    const targetPort = Number(target.port) || (secureTarget ? 443 : 80);
+    const authority = target.hostname + ':' + targetPort;
+    let settled = false;
+    let stream = null;
+    let wrapped = null;
+    const timer = setTimeout(function () {
+      fail(new Error('proxy tunnel timeout'));
+    }, Math.max(1, timeoutMs || 12000));
+
+    function fail(error) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try { if (wrapped) wrapped.destroy(); } catch (e) { /* ignore */ }
+      try { if (stream) stream.destroy(); } catch (e) { /* ignore */ }
+      reject(error);
+    }
+
+    function succeed(socket) {
+      if (settled) {
+        try { socket.destroy(); } catch (e) { /* ignore */ }
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
+      resolve(socket);
+    }
+
+    function wrapTargetTLS(tunnel) {
+      let tlsSocket;
+      try {
+        tlsSocket = tls.connect({
+          socket: tunnel,
+          servername: target.hostname,
+          ALPNProtocols: ['h2'],
+        });
+      } catch (e) {
+        fail(e);
+        return;
+      }
+      wrapped = tlsSocket;
+      tlsSocket.once('secureConnect', function () { succeed(tlsSocket); });
+      tlsSocket.once('error', fail);
+    }
+
+    function sendConnect(tunnel) {
+      let buf = Buffer.alloc(0);
+      const onData = function (chunk) {
+        buf = Buffer.concat([buf, chunk]);
+        if (buf.length > 65536) {
+          tunnel.removeListener('data', onData);
+          fail(new Error('proxy tunnel response too large'));
+          return;
+        }
+        const idx = buf.indexOf('\r\n\r\n');
+        if (idx < 0) return;
+        tunnel.removeListener('data', onData);
+        const head = buf.slice(0, idx).toString('latin1');
+        if (!/^HTTP\/1\.[01] 200\b/.test(head)) {
+          fail(new Error('proxy tunnel refused'));
+          return;
+        }
+        const leftover = buf.slice(idx + 4);
+        if (leftover.length) {
+          try { tunnel.unshift(leftover); } catch (e) { /* ignore */ }
+        }
+        if (secureTarget) wrapTargetTLS(tunnel);
+        else succeed(tunnel);
+      };
+      tunnel.on('data', onData);
+      const lines = [
+        'CONNECT ' + authority + ' HTTP/1.1',
+        'Host: ' + authority,
+      ];
+      if (proxyTarget.auth) lines.push('Proxy-Authorization: ' + proxyTarget.auth);
+      lines.push('', '');
+      tunnel.write(lines.join('\r\n'));
+    }
+
+    const raw = net.connect(proxyTarget.port, proxyTarget.hostname);
+    stream = raw;
+    raw.once('error', fail);
+    if (proxyTarget.protocol === 'https:') {
+      let proxyTls;
+      try {
+        proxyTls = tls.connect({ socket: raw, servername: proxyTarget.hostname });
+      } catch (e) {
+        fail(e);
+        return;
+      }
+      wrapped = proxyTls;
+      stream = proxyTls;
+      proxyTls.once('secureConnect', function () { sendConnect(proxyTls); });
+      proxyTls.once('error', fail);
+    } else {
+      raw.once('connect', function () { sendConnect(raw); });
+    }
+  });
+}
+
+function h2SessionViaProxy(origin, timeoutMs) {
+  const hit = pooledH2Session(origin);
+  if (hit) return Promise.resolve(hit);
+  return proxyTunnelSocket(origin, timeoutMs).then(function (socket) {
+    let session;
+    try {
+      session = http2.connect(origin, {
+        createConnection: function () { return socket; },
+      });
+    } catch (e) {
+      try { socket.destroy(); } catch (err) { /* ignore */ }
+      throw e;
+    }
+    return trackH2Session(origin, session);
+  });
 }
 
 function requestH2Once(url, options) {
@@ -336,12 +506,6 @@ function requestH2Once(url, options) {
     });
 
     let session;
-    try {
-      session = h2SessionFor(parsed.origin);
-    } catch (error) {
-      resolve(failure(url, error && error.message ? error.message : 'connect failed'));
-      return;
-    }
 
     let settled = false;
     let status = 0;
@@ -365,7 +529,7 @@ function requestH2Once(url, options) {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      if (typeof session.removeListener === 'function') session.removeListener('error', onSessionError);
+      if (session && typeof session.removeListener === 'function') session.removeListener('error', onSessionError);
       if (opts.signal && typeof opts.signal.removeEventListener === 'function') {
         opts.signal.removeEventListener('abort', onAbort);
       }
@@ -375,55 +539,64 @@ function requestH2Once(url, options) {
       resolve(value);
     }
 
-    session.on('error', onSessionError);
+    const acquire = proxyDispatcher
+      ? h2SessionViaProxy(parsed.origin, Number(opts.timeoutMs) || 12000)
+      : Promise.resolve().then(function () { return h2SessionFor(parsed.origin); });
+    acquire.then(function (sess) {
+      if (settled) return;
+      session = sess;
+      session.on('error', onSessionError);
 
-    if (opts.signal) {
-      if (opts.signal.aborted) {
-        finish(failure(url, 'aborted'));
+      if (opts.signal) {
+        if (opts.signal.aborted) {
+          finish(failure(url, 'aborted'));
+          return;
+        }
+        if (typeof opts.signal.addEventListener === 'function') {
+          opts.signal.addEventListener('abort', onAbort);
+        }
+      }
+
+      if (settled) return;
+
+      let req;
+      try {
+        req = session.request(requestHeaders);
+      } catch (error) {
+        finish(failure(url, error && error.message ? error.message : 'request failed'));
         return;
       }
-      if (typeof opts.signal.addEventListener === 'function') {
-        opts.signal.addEventListener('abort', onAbort);
-      }
-    }
 
-    if (settled) return;
-
-    let req;
-    try {
-      req = session.request(requestHeaders);
-    } catch (error) {
-      finish(failure(url, error && error.message ? error.message : 'request failed'));
-      return;
-    }
-
-    req.on('response', function (raw) {
-      status = Number(raw && raw[':status']) || 0;
-      responseHeaders = raw;
-    });
-    req.setEncoding('utf8');
-    req.on('data', function (chunk) {
-      total += chunk.length;
-      if (total > maxBytes) {
-        try { req.close(); } catch (error) { /* ignore */ }
-        finish(failure(url, 'response too large'));
-        return;
-      }
-      chunks.push(chunk);
-    });
-    req.on('end', function () {
-      finish({
-        ok: status >= 200 && status < 300,
-        status: status,
-        url: url,
-        headers: responseHeaders,
-        text: chunks.join(''),
+      req.on('response', function (raw) {
+        status = Number(raw && raw[':status']) || 0;
+        responseHeaders = raw;
       });
+      req.setEncoding('utf8');
+      req.on('data', function (chunk) {
+        total += chunk.length;
+        if (total > maxBytes) {
+          try { req.close(); } catch (error) { /* ignore */ }
+          finish(failure(url, 'response too large'));
+          return;
+        }
+        chunks.push(chunk);
+      });
+      req.on('end', function () {
+        finish({
+          ok: status >= 200 && status < 300,
+          status: status,
+          url: url,
+          headers: responseHeaders,
+          text: chunks.join(''),
+        });
+      });
+      req.on('error', function (error) {
+        finish(failure(url, error && error.message ? error.message : 'request error'));
+      });
+      req.end(opts.body != null ? String(opts.body) : undefined);
+    }, function (error) {
+      finish(failure(url, error && error.message ? error.message : 'connect failed'));
     });
-    req.on('error', function (error) {
-      finish(failure(url, error && error.message ? error.message : 'request error'));
-    });
-    req.end(opts.body != null ? String(opts.body) : undefined);
   });
 }
 
@@ -635,5 +808,6 @@ module.exports = {
   postText: postText,
   parallelMap: parallelMap,
   firstSuccess: firstSuccess,
+  proxyEnabled: proxyEnabled,
   withTimeout: withTimeout,
 };

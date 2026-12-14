@@ -731,6 +731,10 @@ test('truncate reads only the requested leading bytes', async function () {
     globalThis.fetch = original;
   }
 });
+test('provider egress proxy stays off unless configured', async function () {
+  assert.strictEqual(typeof http.proxyEnabled, 'function');
+  assert.strictEqual(http.proxyEnabled(), !!(process.env.EGRESS_PROXY_URL || '').trim());
+});
 
 section('hdhub');
 test('streamPath builds movie and tv paths from ids without metadata', async function () {
