@@ -241,6 +241,7 @@ function providerStreams(json, sourceName) {
     if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return;
     const h = Number(height) || 0;
     if (!h || h < 720) return;
+    const declared = String(sourceName || '').trim();
     out.push({
       provider: module.exports.name,
       url: url,
@@ -248,6 +249,7 @@ function providerStreams(json, sourceName) {
       quality: util.qualityLabel(h),
       height: h,
       language: '',
+      server: declared && !/^default$/i.test(declared) ? declared : '',
       size: '',
       title: '',
       releaseText: label || sourceName || '',

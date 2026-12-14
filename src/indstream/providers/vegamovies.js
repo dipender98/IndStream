@@ -128,8 +128,9 @@ module.exports = {
       });
       const candidates = [];
       jobs.forEach(function (job, j) {
-        (results[j] || []).forEach(function (url) {
-          candidates.push({ group: job.group, url: url });
+        (results[j] || []).forEach(function (item) {
+          if (!item || !item.url) return;
+          candidates.push({ group: job.group, url: item.url, server: item.server || '' });
         });
       });
       // One heading lists one file; its gateways are mirrors of it, so keep
@@ -145,6 +146,7 @@ module.exports = {
           quality: util.qualityLabel(h),
           height: h,
           language: groupAudioLabel(group.heading, audioOut),
+          server: pick.server || '',
           size: util.normalizeSizeToken(group.heading),
           title: (module.exports.name + ' ' + util.qualityLabel(h)).trim(),
           releaseText: String(postTitle).slice(0, 160),
@@ -517,7 +519,9 @@ async function resolveGateway(net, gatewayUrl, referer, deadline, wanted) {
     if (seenEmbed[url]) return;
     seenEmbed[url] = true;
     jobs.push(function () {
-      return resolveFastdl(net, url, gatewayUrl).then(function (direct) { return direct ? [direct] : []; });
+      return resolveFastdl(net, url, gatewayUrl).then(function (direct) {
+        return direct ? [{ url: direct, server: 'FastDL' }] : [];
+      });
     });
   });
   (body.match(VCLOUD_RE) || []).forEach(function (url) {
@@ -529,8 +533,13 @@ async function resolveGateway(net, gatewayUrl, referer, deadline, wanted) {
     return Date.now() > deadline ? [] : job();
   });
   const out = [];
+  const seenUrl = {};
   lists.forEach(function (list) {
-    (list || []).forEach(function (direct) { if (out.indexOf(direct) < 0) out.push(direct); });
+    (list || []).forEach(function (item) {
+      if (!item || !item.url || seenUrl[item.url]) return;
+      seenUrl[item.url] = true;
+      out.push(item);
+    });
   });
   return out;
 }
@@ -578,10 +587,33 @@ async function resolveVcloud(net, vcloudUrl, referer, deadline, wanted) {
     } catch (e) { token = ''; }
     if (!token) continue;
     const found = vcloudLinks(token);
-    if (found.r2.length) return found.r2;
-    if (found.fallback.length) return [found.fallback[0]];
+    const labelled = function (urls) {
+      return urls.map(function (url) { return { url: url, server: vcloudServerLabel(token, url) }; });
+    };
+    if (found.r2.length) return labelled(found.r2);
+    if (found.fallback.length) return labelled([found.fallback[0]]);
   }
   return [];
+}
+
+// Gateway label for a resolved file: the bracket tag on its download
+// button when the page declares one, otherwise the plain gateway name.
+function vcloudServerLabel(token, url) {
+  const re = /<a\b[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
+  let match;
+  while ((match = re.exec(String(token || '')))) {
+    if (match[1] !== url) continue;
+    const text = match[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    const bracket = text.match(/\[([^\]]+)]/);
+    let tag = bracket ? bracket[1].trim() : '';
+    tag = tag.replace(/\s*\bserver\s*$/i, '').trim().slice(0, 20);
+    if (!tag) return 'Vcloud';
+    if (/^(?:download|file|watch|play|get|stream|online)\b/i.test(tag)) return 'Vcloud';
+    if (/\b(?:2160p|1440p|1080p|720p|480p|4k|uhd)\b/i.test(tag)) return 'Vcloud';
+    if (util.languageNames(tag).length) return 'Vcloud';
+    return 'Vcloud(' + tag + ')';
+  }
+  return 'Vcloud';
 }
 
 function vcloudLinks(token) {
@@ -646,6 +678,7 @@ module.exports._test = {
   isGateway: isGateway,
   heightOf: heightOf,
   vcloudLinks: vcloudLinks,
+  vcloudServerLabel: vcloudServerLabel,
   pixelApi: pixelApi,
   groupPicks: groupPicks,
   tvGroupFits: tvGroupFits,

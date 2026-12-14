@@ -262,7 +262,7 @@ function parseMaster(text, masterUrl) {
   return out;
 }
 
-async function masterStreams(net, url, headers, options, subtitles, lane) {
+async function masterStreams(net, url, headers, options, subtitles, lane, serverName) {
   const text = await net.getText(url, Object.assign({}, options, { headers: headers }));
   return parseMaster(text, url).map(function (variant) {
     return {
@@ -272,6 +272,7 @@ async function masterStreams(net, url, headers, options, subtitles, lane) {
       quality: util.qualityLabel(variant.height),
       height: variant.height,
       language: variant.language || '',
+      server: serverName || '',
       size: '',
       title: '',
       releaseText: lane || '',
@@ -292,15 +293,16 @@ async function resolveEmbed(net, server, options) {
   const origin = util.originOf(embed);
   const headers = { Referer: origin + '/', 'User-Agent': http.DEFAULT_UA };
   const lane = laneLabel(server);
+  const serverName = String((server && server.name) || '').trim();
   const page = await net.getText(embed, Object.assign({}, options, { headers: headers }));
   const info = embedInfo(page);
-  if (info) return masterStreams(net, info.src, headers, options, info.subtitles, lane);
+  if (info) return masterStreams(net, info.src, headers, options, info.subtitles, lane, serverName);
 
   const urls = extractMediaUrls(page, embed);
   const lists = await http.parallelMap(urls, 3, async function (url) {
     if (/\.m3u8(?:[?#]|$)/i.test(url)) {
       if (options.deadline && Date.now() >= options.deadline) return [];
-      return masterStreams(net, url, headers, options, [], lane);
+      return masterStreams(net, url, headers, options, [], lane, serverName);
     }
     const height = util.parseHeight(url);
     if (!height || util.isKnownBelowFloor(height, 720)) return [];
@@ -311,6 +313,7 @@ async function resolveEmbed(net, server, options) {
       quality: util.qualityLabel(height),
       height: height,
       language: '',
+      server: serverName,
       size: '',
       title: '',
       releaseText: lane,

@@ -270,6 +270,64 @@ no static TMDB→HLS API was found. PopcornMovies, CinemaOS, Rivo, NEPU and
 RidoMovies return Cloudflare challenges from this client; Q62 is on a
 maintenance page. No additional provider was taken from this hunt.
 
+## Local + Fly probes (2026-12-14, this machine + Fly ord)
+
+Diverse titles: Avatar (tt0499549), Dune: Part Two, Inception, Interstellar,
+John Wick, RRR, Jawan, KGF: Chapter 2, Game of Thrones S1E1, Breaking Bad S1E1,
+Stranger Things S1E1. Local = `provider.resolve` through finalize (usable =
+>=720p after the production filter); Fly = deployed addon with a
+single-provider cfg (10s budget), the server status snapshot, and `flyctl ssh`
+node probes for candidates that are not deployed.
+
+| Provider | Endpoint | Result | Action |
+|---|---|---|---|
+| Play4u (`play4u`) | `play4u.org/watch/{imdb}`, `/series/{imdb}/s-../ep-..` | Local 8/11 usable (~0.8 s avg, 1080p; misses Inception/John Wick/Stranger Things; sitemap 514 locs — small curated catalogue). Declared audio incl. Hindi+English+Tamil+Telugu+Kannada+Malayalam+Bengali+Marathi (Dune: Part Two, RRR, GOT). Fly addon 4/7 titles, avg 839 ms (Dune 2/RRR/Jawan/GOT); Fly status snapshot live, 4 streams, 1165 ms avg. | **Promoted to Recommended 2026-12-14** (owner request). Small catalogue: absent titles 404 in ~0.5 s in parallel, no cost to other sources. |
+| VidLink (`vidlink`) | `vidlink.pro/api/b/...` secretbox token, `multiLang=1` | Movie qualities are landing pages (`ailok.pe/info/...-480P...`, `fzmovies.cms`) previously emitted as 720p/1080p; they fail or inconclusively time out range checks. Fix added 2026-12-14: keep only `linkState`-proven playable responses. After fix (local): movies emit 0 (junk dropped), GOT S1E1 keeps 3 direct mp4 (2160/1080/720). Fly gentle cadence (deployed, pre-fix): GOT 3 + Breaking Bad 2 streams in 1.4–2.4 s, Avatar 1 landing stream, Dune 2 zero; burst probes fast-fail (upstream rate-limit). Fly status snapshot: live, 7 streams, 1019 ms avg. | **Promoted to Recommended 2026-12-14** with the strict verify. TV direct files share the MovieBox CDN; movie multiLang qualities are landing-only from here. |
+| BikiniFlix + LE MOVIE (re-verified) | `media.bikiniflix.xyz/source1/...`; `embed.lemovie.site/embed/...` | Local: bikiniflix 9/11 (2160p; English/German, no Indian audio observed), lemovie 11/11 (1080p; Hindi on most titles, Tamil/Telugu/Kannada on John Wick, Telugu on RRR). Fly addon: lemovie 6/7 avg 935 ms, bikiniflix 4/7 avg 490 ms. | Kept in Recommended. LE MOVIE is the fast multi-Indian-audio embed; BikiniFlix is the fast 4K English one. |
+| Vegamovies vcloud chain (re-verified) | `vcloud.*` gateway inside `vegamovies` -> R2/Google direct files (vcloud is a gateway, not a separate provider) | Local 9/11 titles, avg ~3.5 s, 37 usable files, Hindi+English, range HTTP 206 playable. Fly addon 5/7, avg 1724 ms. | Kept in Recommended (unchanged). |
+| Bingr (re-probe) | `bingr.st/watch/...` preload master (`img.rousav.tech`) | Local: watch 200, master 200, segment 206. **Fly: watch HTTP 403 Cloudflare challenge ("Just a moment...") on Dune: Part Two.** | Not added — dead from Fly egress, same as 2026-12-13. Do not re-add without fresh Fly evidence. |
+| MeowTV (re-probe) | `api.meowtv.ru/streams/ticket` + XOR-decrypted list | Both environments: ticket/list HTTP 200, per-language streams (Hindi/English/Bengali/Telugu). The signed master URL embeds the minting IP (`170.239.98.177`): local master 200 + segment 206, **Fly master 404** (identical signed URL, IP-bound). | Not added — playback is bound to the minting client's IP. |
+| Cno (re-probe) | `beta.cno.to/screen/master/...` with `x-anitv-peek` headers (sister flow) | Both environments: master 200 (2160p), variant 200. Segment CDNs (`v.starlantern.top`): local segment 206 `video/iso.segment`, **Fly segment 403 HTML**. No declared audio tracks in the master. | Not added — segments dead from Fly egress, same as 2026-12-13. |
+
+Vumeto was not re-probed: the 2026-12-13 verdict (slow 2.4–7.2 s, flaky,
+play4u sub-source duplicate) stands. Probe note: Avatar's IMDb id is
+`tt0499549` (TMDB movie 19995); probing with `tt0499548` resolves to a
+different TMDB title and misses every TMDB-keyed provider — no code change.
+
+## Internet hunt probes (2026-12-14, this machine + Fly ord)
+
+FMHY `/video`, GitHub ecosystems (AIOStreams presets, NuvioStreamsAddon
+provider code, WebStreamr, Sootio, CloudStream extension lists), Cinezo
+player sources, and clone-family searches. Survivors were probe-verified
+locally and from Fly (`flyctl ssh` node probes) before any decision.
+
+| Provider | Endpoint | Result | Action |
+|---|---|---|---|
+| Punkflix (`punkflix`) | `punkflix.net/movie/{tmdb}.json`, `/tv/{id}/{s}/{e}.json` (needs `Origin/Referer: player.cinezo.live/embed/...`) -> signed `media.punkflix.net` HLS; media CDN only serves with the Cinezo embed Referer | Local 10/11 titles (only Jawan 404) at ~0.5 s per resolve (API+master+segment), up to 3840x2160; **Fly identical: 10/11, 266-687 ms per title (API+master+segment), segments HTTP 206**. Declared audio: English+Hindi on Dune: Part Two/Inception/Interstellar, English on KGF 2/Stranger Things, single und track elsewhere. | **Added as Recommended 2026-12-14.** Distinct own CDN; fastest embed measured. |
+| Moonflix (`moonflix.website` API) | `moon2377-001-site1.itempurl.com/api/stream?tmdb=...` -> `img.rousav.tech` master | API 200 locally; master 200 (English+Hindi, 1080/720/480). Variant playlists (`tiles.m3u8`, `video_720p.m3u8`) return 403 without `?api_key=` appended and 200 with it; segments 206 either way. Standard players resolve variants relative to the master URL and drop the query, so playback fails after the master. | Not added — master reachable but variant playback broken for direct emission. |
+| Flikhub / Yenime proxies (Cinezo sources) | `proxy1.flikhub.net/movie?id=...&sources=berlin|sadie`, `proxy.yenime.net/...sources=zendaya` | Verified 200 earlier the same day from a research client; from this client both return nginx 403 even with player cookies and browser headers (local). | Not added — gated/rate-limited from here; Punkflix (same Cinezo source family, direct CDN) added instead. |
+| VixSrc (re-probe) | `vixsrc.to/movie/{tmdb}` -> `window.masterPlaylist` token flow | Local **and Fly**: HTTP 403 Cloudflare challenge ("Just a moment..."), no token page. | Not added — rejection from the imported list stands with fresh evidence. |
+| MP4Hydra (re-probe) | `mp4hydra.org/info2?v=8` multipart API (Nuvio flow) | Domain serves a "Back soon" maintenance page; API POST returns HTML, no playlist. | Not added — dead, as previously listed. |
+| MoviesMod (re-probe) | `moviesmod.build` (Nuvio fallback domain) | DNS does not resolve. The `moviesmod.free` domain was already rejected 2026-12-03 (ad shorteners only). | Not added. |
+| HDPlay4u (`hdplay4u.tv`) | Same sealed `pa!~` IMDb flow as Play4u (`__PA_PLAY__` JSON) | Unsealed Dune: Part Two URL is byte-identical to play4u.org's (`furiosamedia.vip/range/WBi4...`); Inception 404 on both. Same backend/catalogue. | Not added — duplicate of `play4u`. |
+| Filmyzilla (`filmyzilla97.com`) | `/movie/{id}/...` -> `/server/{id}/...-{480p|720p|1080p}.html` -> `/verified/{code}/server_N/` -> 302 chain to `workers.dev` MKV | Movie/server pages parse cleanly; redirect chain reaches the workers.dev MKV (HEAD 500, GET bytes verified by research probe). No working site search found (GET/POST search URLs return the homepage); host became DNS-unreachable mid-probe. | Not added — no title-discovery mechanism; revisit only with a working search endpoint. |
+| 9xflix / Indishare | Post anchors -> `fs1.indishare.info` token POSTs -> presigned R2 MKV | Full chain verified by research probe (range 206 `video/x-matroska`). WordPress scrape into the same direct-file family as Vegamovies/HdHub. | Not ported — duplicate scrape type already covered twice in Recommended; token chain is high-maintenance. |
+| FMHY Dedicated-Server new names | fli.cx, ee3.me, rips.cc, pressplayz.top, arc018.stream, streamingunity.day, azmovies.to, flixtrz.com, abibli.com, filmo.to, onionplay.ae, m4uhd.vip, fsharetv.co | Login walls (ee3/rips), Turnstile (azmovies/onionplay), bot-wall beyond homepage (fli.cx), 403 (filmo), no standard catalogue titles (abibli), legacy embeds (m4uhd/arc018); no static TMDB->HLS flow found. Velarium (sealed+Turnstile), Catflix/Dulo (cap token), Willow (Turnstile), MilkBox (backend unconfigured) have clean API shapes but are gated today. Screenscape/NontonGo/CineSrc/PvrPlay/02MovieDownloader/AnyEmbed are aggregators over excluded backends or challenge/token-gated. | None added. |
+
+## GDFlix backend hunt (2026-12-14, this machine + Fly ord)
+
+Sister-repo `GatewayKit` gdflix flow ported and re-probed live: post ->
+fastdlserver entry (redirects to the `new11.gdflix.io/file/...` page) ->
+mirror anchors -> Google `video-downloads` link wins if embedded, else
+busycdn/instadl mirrors unwrapped with a Range request (`?url=` redirect
+target extraction). Drivebot mirrors are unreachable from both egresses.
+The gdflix `/cflare/` route needs a JS POST token flow; the busycdn unwrap
+already yields the same Google final, so it is not implemented.
+
+| Provider | Endpoint | Result | Action |
+|---|---|---|---|
+| BollyFlix (`bollyflix`) | `new1.bollyflix.tours/search/{title}/page/1/` -> post quality blocks -> fastdlserver/gdflix mirrors -> unwrapped Google finals (TV: fxlinks index -> per-episode fastdlserver links) | Local (10 s budget): Inception 3 streams (1080p Hindi+English), Dune: Part Two 3 (incl. 2160p), RRR 2 (Hindi+Telugu), GOT S01E01/S01E05 correct-episode finals via fxlinks tags (direct-provider timing). Via the server at 10 s: movies 3 streams, TV 0 (meta wait + fxlinks hop + slow busycdn unwraps exceed the effective budget). Google finals stream (curl: 200, ~1.7 MB/s from here; Range ignored by Drive). **Fly (extraction probe): search/post 200, both probed blocks resolve to Google finals; slowest block 9.8 s sequential in the probe.** At the default 5 s budget movies settle only sometimes (deadline-aware partial returns). | **Added as opt-in 2026-12-14** (not Recommended: slow WP chain, TV marginal, catalogue overlaps HdHub/Vegamovies). Best working GDFlix-backend provider found; Vegamovies also resolves gdflix gateways when its posts carry them. Supersedes the 2026-12-03 "final files unusable" note for Bollyflix. |
+
 ## How to add a provider
 
 1. Read this file first; do not re-attempt a rejected source without new evidence.

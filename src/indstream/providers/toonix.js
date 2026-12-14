@@ -68,6 +68,7 @@ module.exports = {
     parseSearch: parseSearch,
     pickCard: pickCard,
     extractServers: extractServers,
+    labelOfKey: labelOfKey,
   },
 };
 
@@ -180,12 +181,18 @@ function qualityFromLabel(label, url) {
   return util.parseHeight(label) || util.parseHeight(url);
 }
 
+function labelOfKey(key) {
+  if (key === 'ra') return 'Server 1';
+  if (key === 'ad-hx') return 'Server 2';
+  return '';
+}
+
 async function extract(net, html, title, deadline) {
   const out = [];
   const seen = {};
   const flight = String(html || '').replace(/\\"/g, '"');
 
-  function add(url, audio, qualityHint) {
+  function add(url, audio, qualityHint, serverLabel) {
     const clean = String(url || '').trim();
     if (clean.indexOf('http') !== 0 || seen[clean]) return;
     const height = Number(qualityHint) || qualityFromLabel('', clean);
@@ -200,6 +207,7 @@ async function extract(net, html, title, deadline) {
       quality: util.qualityLabel(height),
       height: height,
       language: audio ? util.languageLabel(audio) : '',
+      server: serverLabel || '',
       size: '',
       title: '',
       headers: { 'User-Agent': http.DEFAULT_UA, Referer: REFERER, Origin: BASE },
@@ -236,13 +244,13 @@ async function extract(net, html, title, deadline) {
         const playable = /[?&]filename=/.test(link.url)
           ? link.url
           : link.url + (link.url.indexOf('?') >= 0 ? '&' : '?') + 'filename=video.mp4';
-        add(playable, key === 'ad-hx' ? 'Server 2' : key, qualityFromLabel(link.label, playable));
+        add(playable, key === 'ad-hx' ? 'Server 2' : key, qualityFromLabel(link.label, playable), labelOfKey(key));
       }
       continue;
     }
     if (src) {
       const url = src.indexOf('http') === 0 ? src : util.resolveUrl(BASE + '/', src);
-      add(url, '', 0);
+      add(url, '', 0, labelOfKey(key));
     }
     const versions = Array.isArray(server.versions) ? server.versions : [];
     for (let v = 0; v < versions.length; v += 1) {
@@ -251,7 +259,7 @@ async function extract(net, html, title, deadline) {
       if (!vsrc) continue;
       const url = vsrc.indexOf('http') === 0 ? vsrc : util.resolveUrl(BASE + '/', vsrc);
       const label = String(ver.label || '');
-      add(url, label, qualityFromLabel(label, url));
+      add(url, label, qualityFromLabel(label, url), labelOfKey(key));
     }
   }
 

@@ -132,6 +132,7 @@ module.exports = {
         quality: util.qualityLabel(check.height),
         height: check.height,
         language: check.language,
+        server: String(entry.name || '').trim(),
         size: '',
         title: entry.name || '',
         headers: {

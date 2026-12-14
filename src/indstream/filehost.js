@@ -93,7 +93,7 @@ function hubFileButtons(pageHtml) {
     if (seen[url]) return;
     seen[url] = true;
     const q = util.parseHeight(a.text);
-    out.push({ url: url, quality: q > 0 ? q + 'p' : headQ > 0 ? headQ + 'p' : '', language: util.languageLabel(a.text) });
+    out.push({ url: url, quality: q > 0 ? q + 'p' : headQ > 0 ? headQ + 'p' : '', language: util.languageLabel(a.text), server: 'HubCloud' });
   });
   return out;
 }
@@ -202,7 +202,10 @@ async function vcloudR2Links(vcloudUrl, referer, type, season, episode, ctx) {
     if (isArchiveUrl(abs)) continue;
     if (R2_HOST_RE.test(abs) && !seen[abs]) {
       seen[abs] = true;
-      out.push({ url: abs, label: label.slice(0, 20) });
+      const tag = bracket ? label.slice(0, 20) : '';
+      const usable = tag && !/^(?:download|file|watch|play|get|stream|online)\b/i.test(tag) &&
+        !/\b(?:2160p|1440p|1080p|720p|480p|4k|uhd)\b/i.test(tag) && !util.languageNames(tag).length;
+      out.push({ url: abs, label: label.slice(0, 20), server: usable ? 'Vcloud(' + tag + ')' : 'Vcloud' });
     }
   }
   const gpdl = token.match(GPDL_URL_RE) || [];
@@ -211,7 +214,7 @@ async function vcloudR2Links(vcloudUrl, referer, type, season, episode, ctx) {
     files.forEach(function (file) {
       if (!seen[file.url]) {
         seen[file.url] = true;
-        out.push({ url: file.url, label: file.quality });
+        out.push({ url: file.url, label: file.quality, server: file.server || '' });
       }
     });
   }

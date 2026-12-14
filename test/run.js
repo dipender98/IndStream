@@ -30,6 +30,8 @@ const animeworld = require('../src/indstream/providers/animeworld');
 const play4u = require('../src/indstream/providers/play4u');
 const bikiniflix = require('../src/indstream/providers/bikiniflix');
 const lemovie = require('../src/indstream/providers/lemovie');
+const punkflix = require('../src/indstream/providers/punkflix');
+const bollyflix = require('../src/indstream/providers/bollyflix');
 const filehost = require('../src/indstream/filehost');
 const userStore = require('../src/indstream/userStore');
 
@@ -826,6 +828,19 @@ test('vidriftStreams falls back to evionUrl', function () {
 test('vidriftStreams returns nothing for empty meta', function () {
   assert.strictEqual(vidrift._test.vidriftStreams({}).length, 0);
 });
+test('vidrift streams carry their sub-provider label', function () {
+  const orion = vidrift._test.vidriftStreams({
+    orionStreams: [{ name: 'Orion · Hindi', url: '/api/orion/a/master.m3u8', rungs: [{ width: 1920, height: 1080 }] }],
+    evionUrl: '',
+  });
+  assert.strictEqual(orion[0].server, 'Orion');
+  const evion = vidrift._test.vidriftStreams({ orionStreams: [], evionUrl: 'https://cdn.example.com/master.m3u8' });
+  assert.strictEqual(evion[0].server, 'Evion');
+  const sourced = vidrift._test.sourceStreams({ streams: [
+    { name: 'Multi-audio', url: '/720/index_287.m3u8' },
+  ] }, 'Titan');
+  assert.strictEqual(sourced[0].server, 'Titan');
+});
 
 section('moviebox');
 test('seasonEndOf', function () {
@@ -1220,6 +1235,13 @@ test('vcloudLinks ignores non-button worker links', function () {
   const out = vegamovies._test.vcloudLinks('<a href="https://host.workers.dev/ad">Ad</a>');
   assert.strictEqual(out.fallback.length, 0);
 });
+test('vcloudServerLabel reads the bracket tag off the download button', function () {
+  const token = '<a href="https://bucket.r2.cloudflarestorage.com/f.mkv"><button>Download [flsv2]</button></a>';
+  assert.strictEqual(vegamovies._test.vcloudServerLabel(token, 'https://bucket.r2.cloudflarestorage.com/f.mkv'), 'Vcloud(flsv2)');
+  assert.strictEqual(vegamovies._test.vcloudServerLabel('<a href="https://x.dev/f">Download</a>', 'https://x.dev/f'), 'Vcloud');
+  assert.strictEqual(vegamovies._test.vcloudServerLabel('<a href="https://x.dev/f">Download [1080p]</a>', 'https://x.dev/f'), 'Vcloud');
+  assert.strictEqual(vegamovies._test.vcloudServerLabel('<a href="https://x.dev/f">Download</a>', 'https://other.dev/f'), 'Vcloud');
+});
 test('pixelApi converts share links to direct downloads', function () {
   assert.strictEqual(vegamovies._test.pixelApi('https://pixeldrain.dev/u/abc123'), 'https://pixeldrain.dev/api/file/abc123?download');
   assert.strictEqual(vegamovies._test.pixelApi('https://pixeldrain.dev/api/file/abc123?download'), 'https://pixeldrain.dev/api/file/abc123?download');
@@ -1368,6 +1390,93 @@ test('rankSearch keeps the fitted season post ahead of spin-offs', function () {
   ];
   const out = vegamovies._test.rankSearch(hits, 'Stranger Things', '2016', 'tv', 1);
   assert.strictEqual(out[0].url, 'https://x/s1/');
+});
+
+section('bollyflix');
+test('bollyflix slugToken strips punctuation', function () {
+  assert.strictEqual(bollyflix._test.slugToken('Dune: Part Two'), 'dune');
+  assert.strictEqual(bollyflix._test.slugToken('RRR'), 'rrr');
+  assert.strictEqual(bollyflix._test.slugToken(''), '');
+});
+test('bollyflix titleHits finds poster slug anchors', function () {
+  const html = '<a href="https://new1.bollyflix.tours/inception-2010-dual-audio-hindi-english-movie/"><img src="p.jpg" alt="Inception"></a>' +
+    '<a href="https://new1.bollyflix.tours/category/hollywood/">Hollywood</a>';
+  const hits = bollyflix._test.titleHits(html, 'https://new1.bollyflix.tours/', 'inception');
+  assert.strictEqual(hits.length, 1);
+  assert.strictEqual(hits[0].url, 'https://new1.bollyflix.tours/inception-2010-dual-audio-hindi-english-movie/');
+});
+test('bollyflix qualityBlocks keeps heading labels and anchor text', function () {
+  const html = '<h3>Inception (2010) [Hindi-English] 720p [1.3GB]</h3>' +
+    '<a href="https://dl.fastdlserver.site/?id=abc&type=file">Download Links</a>' +
+    '<h3>Inception (2010) [Hindi-English] 480p [520MB]</h3>' +
+    '<a href="https://example.com/about">About</a>';
+  const blocks = bollyflix._test.qualityBlocks(html, 'https://new1.bollyflix.tours/inception-2010/');
+  assert.strictEqual(blocks.length, 1);
+  assert.ok(blocks[0].label.indexOf('720p') >= 0);
+  assert.strictEqual(blocks[0].urls[0].text, 'Download Links');
+});
+test('bollyflix googleVideoLink reads embedded, dl.php and url-param links', function () {
+  const direct = 'https://video-downloads.googleusercontent.com/ADGP_token-123';
+  assert.strictEqual(bollyflix._test.googleVideoLink('<a href="' + direct + '">D</a>', 'https://gdflix.io/file/x'), direct);
+  assert.strictEqual(bollyflix._test.googleVideoLink('', 'https://fastdl-one.pages.dev/?url=' + direct), direct);
+  assert.strictEqual(bollyflix._test.googleVideoLink('', 'https://gw.example/dl.php?link=https://cdn.example.com/Film.mkv?sig=y'), 'https://cdn.example.com/Film.mkv?sig=y');
+  assert.strictEqual(bollyflix._test.googleVideoLink('', 'https://busycdn.instadl.rest/abc?bytes=100'), null);
+});
+test('bollyflix tvBlockFits honors season and episode tags', function () {
+  assert.strictEqual(bollyflix._test.tvBlockFits('Show (Season 1) [Hindi-English] 720p', 1, 5), true);
+  assert.strictEqual(bollyflix._test.tvBlockFits('Show (Season 2) [Hindi-English] 720p', 1, 5), false);
+  assert.strictEqual(bollyflix._test.tvBlockFits('Show Season 1 Complete 720p', 1, 1), false);
+  assert.strictEqual(bollyflix._test.tvBlockFits('Show S01E05 720p', 1, 5), true);
+  assert.strictEqual(bollyflix._test.tvBlockFits('Show S01E05 720p', 1, 4), false);
+});
+test('bollyflix episodeTaggedFiles keeps only the requested episode', function () {
+  const files = [
+    { url: 'https://dl.example.com/1', tag: 'Episode 01' },
+    { url: 'https://dl.example.com/2', tag: 'Episode 02' },
+    { url: 'https://dl.example.com/3', tag: 'Episode 03' },
+  ];
+  const picked = bollyflix._test.episodeTaggedFiles(files, 'tv', 1, 2);
+  assert.strictEqual(picked.length, 1);
+  assert.strictEqual(picked[0].url, 'https://dl.example.com/2');
+  assert.strictEqual(bollyflix._test.episodeTaggedFiles(files, 'movie', 0, 0).length, 3);
+  assert.strictEqual(bollyflix._test.episodeTaggedFiles([{ url: 'https://dl.example.com/a', tag: 'Download' }], 'tv', 1, 1).length, 1);
+});
+test('bollyflix pickFinal prefers google finals and drops redirectors', function () {
+  const google = 'https://video-downloads.googleusercontent.com/token';
+  const busy = 'https://busycdn.instadl.rest/abc?bytes=100';
+  assert.strictEqual(bollyflix._test.pickFinal([busy, google]), google);
+  assert.strictEqual(bollyflix._test.pickFinal([busy]), '');
+});
+
+section('punkflix');
+test('punkflix api and player urls are tmdb keyed', function () {
+  assert.strictEqual(punkflix._test.apiUrl('movie', '27205'), 'https://punkflix.net/movie/27205.json');
+  assert.strictEqual(punkflix._test.apiUrl('tv', '1399', 1, 1), 'https://punkflix.net/tv/1399/1/1.json');
+  assert.strictEqual(punkflix._test.playerReferer('movie', '27205'), 'https://player.cinezo.live/embed/movie/27205');
+  assert.strictEqual(punkflix._test.playerReferer('tv', '1399', 1, 1), 'https://player.cinezo.live/embed/tv/1399/1/1');
+});
+test('punkflix hlsFromJson reads stream fields only', function () {
+  assert.strictEqual(punkflix._test.hlsFromJson({ stream: { hls: 'https://media.example.com/i.m3u8?t=1&s=x' } }), 'https://media.example.com/i.m3u8?t=1&s=x');
+  assert.strictEqual(punkflix._test.hlsFromJson({ stream: { original: 'https://media.example.com/o.m3u8' } }), 'https://media.example.com/o.m3u8');
+  assert.strictEqual(punkflix._test.hlsFromJson({ stream: { remux: 'https://example.com/file' } }), '');
+  assert.strictEqual(punkflix._test.hlsFromJson(null), '');
+});
+test('punkflix declaredLanguages prefers master tracks, falls back to json audio codes', function () {
+  const json = { audio: [{ language: 'hin' }, { language: 'eng' }] };
+  assert.deepStrictEqual(punkflix._test.declaredLanguages(json, { languages: ['English', 'Hindi'] }), ['English', 'Hindi']);
+  assert.deepStrictEqual(punkflix._test.declaredLanguages(json, { languages: [] }), ['Hindi', 'English']);
+  assert.deepStrictEqual(punkflix._test.declaredLanguages({ audio: [{ language: 'und' }] }, { languages: [] }), []);
+});
+test('punkflix subtitleTracks keeps signed subtitle uris intact', function () {
+  const master = [
+    '#EXTM3U',
+    '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English",LANGUAGE="en",URI="subs_en.m3u8?token=tok"',
+    '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="Hindi",LANGUAGE="hi",URI="audio_hi.m3u8"',
+  ].join('\n');
+  const subs = punkflix._test.subtitleTracks(master, 'https://media.example.com/s/abc/index.m3u8?t=1&s=x');
+  assert.strictEqual(subs.length, 1);
+  assert.strictEqual(subs[0].url, 'https://media.example.com/s/abc/subs_en.m3u8?token=tok');
+  assert.strictEqual(subs[0].lang, 'en');
 });
 
 section('vidlink');
@@ -1555,6 +1664,14 @@ test('providerStreams maps links and hls but drops known low quality', function 
   assert.strictEqual(out[0].type, 'hls');
   assert.strictEqual(out[0].language, '');
 });
+test('providerStreams carries the declared source name as sub-server', function () {
+  const json = { links: [
+    { link: 'https://cdn.example.com/a.m3u8', resolutionStr: '720' },
+  ] };
+  assert.strictEqual(allanime._test.providerStreams(json, 'LuluStream')[0].server, 'LuluStream');
+  assert.strictEqual(allanime._test.providerStreams(json, 'Default')[0].server, '');
+  assert.strictEqual(allanime._test.providerStreams(json, '')[0].server, '');
+});
 test('providerStreams normalizes width-height resolutions', function () {
   const json = { links: [
     { link: 'https://cdn.example.com/letterboxed.mp4', resolutionStr: '1920x800' },
@@ -1732,6 +1849,7 @@ test('hubFileButtons filters non-btn and archive links', function () {
   const buttons = filehost._test.hubFileButtons(markup);
   assert.strictEqual(buttons.length, 1);
   assert.strictEqual(buttons[0].url, 'https://drive.workers.dev/1');
+  assert.strictEqual(buttons[0].server, 'HubCloud');
 });
 test('hubFileButtons prefers var pxl over the static pxl-1 href', function () {
   const markup =
@@ -1814,7 +1932,7 @@ test('registry contract', function () {
   const ids = {};
   assert.deepStrictEqual(
     providers.PROVIDERS.map(function (provider) { return provider.id; }),
-    ['hdhub', 'vidrift', 'moviebox', 'hub4k', 'netmirror', 'vegamovies', 'vidlink', 'moviesdrive', 'allanime', 'hianime', 'animeworld', 'vidrock', 'toonix', 'play4u', 'bikiniflix', 'lemovie']
+    ['hdhub', 'vidrift', 'moviebox', 'hub4k', 'netmirror', 'vegamovies', 'vidlink', 'moviesdrive', 'allanime', 'hianime', 'animeworld', 'vidrock', 'toonix', 'play4u', 'bikiniflix', 'lemovie', 'punkflix', 'bollyflix']
   );
   providers.PROVIDERS.forEach(function (provider) {
     assert.ok(provider.id, 'missing id');
@@ -2195,6 +2313,69 @@ test('indstream puts the original audio language first', function () {
 test('invalid style falls back to the default signature', function () {
   const out = styles.renderNameTitle({ id: 'hdhub', name: 'HdHub' }, HDR_RAW, HDR_CTX, 'nope');
   assert.strictEqual(out.name, 'IND 4K · HdHub');
+});
+test('sub-server name joins the heading from the stream host', function () {
+  const raw = { url: 'https://bcdnxw.hakunaymatata.com/resource/x.mp4', quality: '1080p', height: 1080, language: 'English' };
+  const out = styles.renderNameTitle({ id: 'moviebox', name: 'MovieBox' }, raw, { type: 'movie', season: 0, episode: 0 }, 'indstream');
+  assert.strictEqual(out.name, 'IND 1080p · MovieBox hakunaymatata');
+});
+test('a plain declared sub-server wins over a generic stream host', function () {
+  const raw = { url: 'https://hls.dramahot.top/x.m3u8', quality: '1080p', height: 1080, server: 'ZokoAnime' };
+  const out = styles.renderNameTitle({ id: 'hianime', name: 'Hianime' }, raw, { type: 'movie', season: 0, episode: 0 }, 'indstream');
+  assert.strictEqual(out.name, 'IND 1080p · Hianime ZokoAnime');
+  const rockRaw = { url: 'https://planetaryodyssey.xyz/x.m3u8', quality: '1080p', height: 1080, server: 'Nova' };
+  const rockOut = styles.renderNameTitle({ id: 'vidrock', name: 'VidRock' }, rockRaw, { type: 'movie', season: 0, episode: 0 }, 'indstream');
+  assert.strictEqual(rockOut.name, 'IND 1080p · VidRock Nova');
+});
+test('a declared sub-server wins over host derivation', function () {
+  const raw = { url: 'https://bucket.r2.cloudflarestorage.com/x.mkv', quality: '2160p', height: 2160, server: 'Vcloud(flsv2)', language: 'Hindi, English' };
+  const out = styles.renderNameTitle({ id: 'vegamovies', name: 'Vegamovies' }, raw, { type: 'movie', season: 0, episode: 0 }, 'indstream');
+  assert.strictEqual(out.name, 'IND 4K · Vegamovies Vcloud(flsv2)');
+});
+test('sub-server joins headings in the other styles too', function () {
+  const raw = { url: 'https://bcdnxw.hakunaymatata.com/resource/x.mp4', quality: '1080p', height: 1080, language: 'English' };
+  const ctx = { type: 'movie', season: 0, episode: 0 };
+  const provider = { id: 'moviebox', name: 'MovieBox' };
+  assert.strictEqual(styles.renderNameTitle(provider, raw, ctx, 'lightgdrive').name, 'MovieBox 1080p hakunaymatata');
+  assert.strictEqual(styles.renderNameTitle(provider, raw, ctx, 'torbox').name, 'MovieBox (1080p) hakunaymatata');
+  assert.ok(styles.renderNameTitle(provider, raw, ctx, 'prism').name.indexOf('hakunaymatata') >= 0);
+});
+test('file-host brands keep their own name over a plain gateway label', function () {
+  const onPx = { url: 'https://pixeldrain.dev/api/file/abc?download', quality: '1080p', height: 1080, server: 'HubCloud' };
+  assert.strictEqual(
+    styles.renderNameTitle({ id: 'hub4k', name: '4KHDHub' }, onPx, { type: 'movie', season: 0, episode: 0 }, 'indstream').name,
+    'IND 1080p · 4KHDHub Pixeldrain');
+  const onR2 = { url: 'https://bucket.r2.cloudflarestorage.com/x.mkv', quality: '1080p', height: 1080, server: 'HubCloud' };
+  assert.strictEqual(
+    styles.renderNameTitle({ id: 'moviesdrive', name: 'MoviesDrive' }, onR2, { type: 'movie', season: 0, episode: 0 }, 'indstream').name,
+    'IND 1080p · MoviesDrive HubCloud');
+  const onGoogle = { url: 'https://video-downloads.googleusercontent.com/x', quality: '1080p', height: 1080, server: 'HubCloud' };
+  assert.strictEqual(
+    styles.renderNameTitle({ id: 'hub4k', name: '4KHDHub' }, onGoogle, { type: 'movie', season: 0, episode: 0 }, 'indstream').name,
+    'IND 1080p · 4KHDHub GDrive');
+});
+test('hostServerOf maps known hosts and skips generic or reserved ones', function () {
+  assert.strictEqual(styles._test.hostServerOf('https://video-downloads.googleusercontent.com/x'), 'GDrive');
+  assert.strictEqual(styles._test.hostServerOf('https://pixeldrain.dev/api/file/x'), 'Pixeldrain');
+  assert.strictEqual(styles._test.hostServerOf('https://hubcloud.ist/?id=1'), 'HubCloud');
+  assert.strictEqual(styles._test.hostServerOf('https://pixel.hubcloud.mov/?id=1'), 'HubCloud');
+  assert.strictEqual(styles._test.hostServerOf('https://bucket.r2.cloudflarestorage.com/x'), '');
+  assert.strictEqual(styles._test.hostServerOf('https://host.workers.dev/x'), '');
+  assert.strictEqual(styles._test.hostServerOf('https://d123.cloudfront.net/x.m3u8'), '');
+  assert.strictEqual(styles._test.hostServerOf('https://example.com/x.mp4'), '');
+  assert.strictEqual(styles._test.hostServerOf('http://localhost:8080/x.mp4'), '');
+  assert.strictEqual(styles._test.hostServerOf('not a url'), '');
+});
+test('a sub-server equal to the provider name is not repeated', function () {
+  const raw = { url: 'https://segments.lemovie.site/x.m3u8', quality: '1080p', height: 1080 };
+  const out = styles.renderNameTitle({ id: 'lemovie', name: 'LEMovie' }, raw, { type: 'movie', season: 0, episode: 0 }, 'indstream');
+  assert.strictEqual(out.name, 'IND 1080p · LEMovie');
+});
+test('toonix server keys map to their display labels', function () {
+  const toonix = require('../src/indstream/providers/toonix');
+  assert.strictEqual(toonix._test.labelOfKey('ra'), 'Server 1');
+  assert.strictEqual(toonix._test.labelOfKey('ad-hx'), 'Server 2');
+  assert.strictEqual(toonix._test.labelOfKey('other'), '');
 });
 test('style default stays in sync across server and UI', function () {
   const root = path.join(__dirname, '..');

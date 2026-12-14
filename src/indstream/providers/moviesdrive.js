@@ -322,6 +322,7 @@ function emit(out, seen, file, item, group, postTitle, pageUrl) {
     quality: util.qualityLabel(height),
     height: height,
     language: language,
+    server: file.server || '',
     size: item.size || '',
     title: (module.exports.name + ' ' + util.qualityLabel(height)).trim(),
     releaseText: String(item.heading || '').trim().slice(0, 300),

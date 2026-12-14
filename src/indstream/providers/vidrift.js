@@ -72,12 +72,12 @@ module.exports = {
           '&provider=' + provider +
           '&parent=' + encodeURIComponent(parent);
         return fetchJson(url, { timeoutMs: bounded(), deadline: deadline, headers: jsonHeaders })
-          .catch(function () { return null; });
+          .then(function (json) { return { json: json, provider: provider }; }, function () { return null; });
       });
-      const first = await http.firstSuccess(jobs, function (json) {
-        return sourceStreams(json).some(function (s) { return !s.height || s.height >= 720; });
+      const first = await http.firstSuccess(jobs, function (value) {
+        return value && sourceStreams(value.json).some(function (s) { return !s.height || s.height >= 720; });
       });
-      if (first) sourceStreams(first).forEach(function (stream) {
+      if (first) sourceStreams(first.json, serverLabelOf(first.provider)).forEach(function (stream) {
         if (seen[stream.url]) return;
         seen[stream.url] = true;
         out.push(stream);
@@ -173,7 +173,12 @@ function balancedObject(text, start) {
   return '';
 }
 
-function sourceStreams(json) {
+function serverLabelOf(name) {
+  const text = String(name || '').trim();
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) : '';
+}
+
+function sourceStreams(json, serverLabel) {
   const out = [];
   const arr = Array.isArray(json && json.streams) ? json.streams : [];
   const declared = Number(json && json.maxRes) || util.parseHeight(json && json.maxRes);
@@ -203,6 +208,7 @@ function sourceStreams(json) {
       quality: util.qualityLabel(height),
       height: height,
       language: vidriftLabel(s.name) || '',
+      server: serverLabel || '',
       size: '',
       title: '',
       _subtitleListUrl:
@@ -236,6 +242,7 @@ function vidriftStreams(meta) {
       quality: util.qualityLabel(height),
       height: height,
       language: vidriftLabel(s.name),
+      server: 'Orion',
       size: '',
       title: '',
       _subtitleListUrl:
@@ -252,6 +259,7 @@ function vidriftStreams(meta) {
       quality: '',
       height: 0,
       language: '',
+      server: 'Evion',
       size: '',
       title: '',
     });

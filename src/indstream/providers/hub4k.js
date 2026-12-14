@@ -196,6 +196,7 @@ module.exports = {
             quality: util.qualityLabel(util.parseHeight(qText || item.title)),
             height: util.parseHeight(qText || item.title),
             language: audio,
+            server: file.server || '',
             size: item.size,
             title: (module.exports.name + ' ' + qText).trim(),
             releaseText: String(item.title || '').slice(0, 300),

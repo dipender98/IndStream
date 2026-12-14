@@ -94,6 +94,86 @@ function releaseNameFromUrl(url) {
   return name.replace(/[_%+]/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
+// The sub-server label is the file host a stream actually resolves to:
+// a tagged declared label wins, then a known file-host brand on the
+// stream URL, then a plain declared label, then the stream host.
+const HOST_BRANDS = [
+  ['pixeldrain', 'Pixeldrain'],
+  ['hubcloud', 'HubCloud'],
+  ['hubdrive', 'HubDrive'],
+  ['gdflix', 'GDFlix'],
+  ['filepress', 'FilePress'],
+  ['nexdrive', 'NexDrive'],
+  ['fastdl', 'FastDL'],
+  ['vcloud', 'Vcloud'],
+  ['gdshine', 'GDShine'],
+  ['megaup', 'MegaUp'],
+  ['multiup', 'MultiUp'],
+  ['gofile', 'GoFile'],
+  ['hexload', 'HexLoad'],
+  ['uploadflix', 'UploadFlix'],
+  ['clicknupload', 'ClicknUpload'],
+  ['fichier', 'Fichier'],
+];
+const HOST_SKIP_SUFFIXES = [
+  '.cloudfront.net', '.r2.dev', '.cloudflarestorage.com', '.workers.dev',
+  '.amazonaws.com', '.googleapis.com', '.b-cdn.net', '.fastly.net',
+  '.akamaized.net', '.akamaihd.net', '.azureedge.net',
+];
+
+function parseHost(url) {
+  let host = '';
+  try { host = new URL(String(url == null ? '' : url)).hostname.toLowerCase(); } catch (error) { return ''; }
+  return host.replace(/^www\./, '');
+}
+
+function hostBrandOf(url) {
+  const host = parseHost(url);
+  if (!host) return '';
+  if (host.indexOf('googleusercontent.') >= 0) return 'GDrive';
+  for (let i = 0; i < HOST_BRANDS.length; i += 1) {
+    if (host.indexOf(HOST_BRANDS[i][0]) >= 0) return HOST_BRANDS[i][1];
+  }
+  return '';
+}
+
+function hostServerOf(url) {
+  const host = parseHost(url);
+  if (!host || host === 'localhost' || host.endsWith('.localhost') || host.indexOf('127.') === 0 || host === '::1') return '';
+  if (host.endsWith('.invalid') || host.endsWith('.test') || host.endsWith('.local') || host.endsWith('.example')) return '';
+  const brand = hostBrandOf(url);
+  if (brand) return brand;
+  for (let i = 0; i < HOST_SKIP_SUFFIXES.length; i += 1) {
+    if (host === HOST_SKIP_SUFFIXES[i].slice(1) || host.endsWith(HOST_SKIP_SUFFIXES[i])) return '';
+  }
+  const parts = host.split('.');
+  if (parts.length < 2) return '';
+  let label = parts[parts.length - 2];
+  if (parts.length >= 3 && ['co', 'com', 'org', 'net', 'ac', 'gov', 'edu'].indexOf(label) >= 0) {
+    label = parts[parts.length - 3];
+  }
+  if (!label || label.length < 3 || /^\d+$/.test(label) || label === 'example') return '';
+  return label;
+}
+
+function subServerOf(raw, providerName) {
+  const declared = String((raw && (raw.server || raw.subServer || raw.hostLabel)) || '').trim().replace(/\s+/g, ' ').slice(0, 32);
+  const brand = hostBrandOf(raw && raw.url);
+  let label = '';
+  if (declared && declared.indexOf('(') >= 0) label = declared;
+  else if (brand) label = brand;
+  else if (declared) label = declared;
+  else label = hostServerOf(raw && raw.url);
+  if (!label) return '';
+  const norm = function (value) { return String(value || '').toLowerCase().replace(/[^a-z0-9]/g, ''); };
+  if (norm(label) && norm(label) === norm(providerName)) return '';
+  return label;
+}
+
+function subSuffix(bits) {
+  return bits && bits.subServer ? ' ' + bits.subServer : '';
+}
+
 function declaredHeight(raw) {
   return Number(raw && raw.height) || util.parseHeight(raw && raw.height) || util.parseHeight(raw && raw.quality) || 0;
 }
@@ -137,7 +217,7 @@ function metaBits(provider, raw, ctx) {
   const specs = parseSpecs(specTextOf(raw));
   const size = String(raw && raw.size || '').trim();
   const metaLanguage = util.languageNames(meta && meta.originalLanguage)[0] || '';
-  return { providerName: providerName, title: title, year: year, res: res, specs: specs, size: size, originalLanguage: metaLanguage };
+  return { providerName: providerName, title: title, year: year, res: res, specs: specs, size: size, originalLanguage: metaLanguage, subServer: subServerOf(raw, providerName) };
 }
 
 function languageNamesOf(raw) {
@@ -316,7 +396,7 @@ function renderIndstream(bits, raw, ctx) {
   if (language) lines.push(language);
   const subtitles = subtitleLine(raw);
   if (subtitles) lines.push(subtitles);
-  return { name: 'IND ' + quality + ' · ' + bits.providerName, title: lines.join('\n') };
+  return { name: 'IND ' + quality + ' · ' + bits.providerName + subSuffix(bits), title: lines.join('\n') };
 }
 
 // --- preset renderers ---
@@ -333,7 +413,7 @@ function renderLightgdrive(bits, raw, ctx) {
   lines.push(sizeSourceLine(bits));
   const audio = audioFlagsLine(raw, bits.originalLanguage);
   if (audio) lines.push(audio);
-  return { name: bits.providerName + ' ' + bits.res, title: lines.join('\n') };
+  return { name: bits.providerName + ' ' + bits.res + subSuffix(bits), title: lines.join('\n') };
 }
 
 function renderGdrive(bits, raw, ctx) {
@@ -344,7 +424,7 @@ function renderGdrive(bits, raw, ctx) {
   const names = displayAudioNames(raw, bits);
   if (names.length) lines.push('🌎 ' + names.join(' | '));
   if (bits.specs.filename) lines.push('📁 ' + bits.specs.filename + '/' + bits.specs.filename);
-  return { name: bits.providerName + ' ' + bits.res, title: lines.join('\n') };
+  return { name: bits.providerName + ' ' + bits.res + subSuffix(bits), title: lines.join('\n') };
 }
 
 function renderMinimalistic(bits, raw, ctx) {
@@ -364,7 +444,7 @@ function renderMinimalistic(bits, raw, ctx) {
   if (subs.length) parts.push('📝 ' + subs.join(' • '));
   if (parts.length) lines.push(parts.join(' ').replace(' 📝', '📝'));
   if (!lines.length) lines.push('📦 ' + bits.res);
-  return { name: name, title: lines.join('\n') };
+  return { name: name + subSuffix(bits), title: lines.join('\n') };
 }
 
 function renderPrism(bits, raw, ctx) {
@@ -397,7 +477,7 @@ function renderPrism(bits, raw, ctx) {
   tail.push('💻 Web Link');
   tail.push('🔍' + bits.providerName);
   lines.push(tail.join(' '));
-  return { name: name, title: lines.join('\n') };
+  return { name: name + subSuffix(bits), title: lines.join('\n') };
 }
 
 function plainSpecsLine(bits) {
@@ -421,7 +501,7 @@ function renderTorrentioMinimalist(bits, raw, ctx) {
   let audioLineOut = names.length ? 'Audio: ' + names.join(',') : '';
   if (subs.length) audioLineOut += (audioLineOut ? ' | ' : '') + 'Subs: ' + subs.join(',');
   if (audioLineOut) lines.push(audioLineOut);
-  return { name: bits.res + ' • ' + bits.providerName, title: lines.join('\n') };
+  return { name: bits.res + ' • ' + bits.providerName + subSuffix(bits), title: lines.join('\n') };
 }
 
 function renderMediafusionPro(bits, raw, ctx) {
@@ -441,7 +521,7 @@ function renderMediafusionPro(bits, raw, ctx) {
   const subs = subNamesOf(raw);
   if (names.length) lines.push('🔊 Audio: ' + names.join(','));
   if (subs.length) lines.push('📝 Subs: ' + subs.join(','));
-  return { name: '⚡ IndStream | ' + (is4k ? '💎 4K UHD' : '📺 ' + bits.res) + ' | ' + bits.providerName, title: lines.join('\n') };
+  return { name: '⚡ IndStream | ' + (is4k ? '💎 4K UHD' : '📺 ' + bits.res) + ' | ' + bits.providerName + subSuffix(bits), title: lines.join('\n') };
 }
 
 function renderTorrentio(bits, raw, ctx) {
@@ -454,7 +534,7 @@ function renderTorrentio(bits, raw, ctx) {
   let line = flagOnlyOf(names).join(' / ');
   if (subs.length) line += (line ? ' Subs / ' : 'Subs / ') + flagOnlyOf(subs).join(' / ');
   if (line) lines.push(line);
-  return { name: bits.providerName + ' ' + bits.res, title: lines.join('\n') };
+  return { name: bits.providerName + ' ' + bits.res + subSuffix(bits), title: lines.join('\n') };
 }
 
 function renderTorbox(bits, raw, ctx) {
@@ -469,7 +549,7 @@ function renderTorbox(bits, raw, ctx) {
   if (names.length) parts.push('Languages: ' + names.join(', '));
   if (subs.length) parts.push('Subtitles: ' + subs.join(', '));
   lines.push(parts.join(' | '));
-  return { name: bits.providerName + ' (' + bits.res + ')', title: lines.join('\n') };
+  return { name: bits.providerName + ' (' + bits.res + ')' + subSuffix(bits), title: lines.join('\n') };
 }
 
 const RENDERERS = {
@@ -529,5 +609,8 @@ module.exports = {
     specTextOf: specTextOf,
     releaseNameFromUrl: releaseNameFromUrl,
     resolutionOf: resolutionOf,
+    hostServerOf: hostServerOf,
+    hostBrandOf: hostBrandOf,
+    subServerOf: subServerOf,
   },
 };
