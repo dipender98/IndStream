@@ -31,6 +31,12 @@ const WORKER_RE = /^https?:\/\/[^/]+\.workers\.dev\//i;
 const PXL_VAR_RE = /var\s+pxl\s*=\s*['"]([^'"]+)['"]/i;
 const DOWNLOAD_BTN_RE = /<a\b[\s\S]*?href="([^"]+)"[\s\S]*?<button\b[^>]*class="[^"]*\bdwd-button\b[^"]*"[\s\S]*?<\/button>[\s\S]*?<\/a>/gi;
 
+function budgetMs(deadline, cap) {
+  if (!deadline) return cap;
+  const left = deadline - Date.now();
+  return left <= 0 ? 0 : Math.min(cap, left);
+}
+
 let healedBase = 0;
 let healedAt = 0;
 let healedCheckedAt = 0;
@@ -115,26 +121,32 @@ module.exports = {
       if (!groups.length) continue;
       const audio = languageFrom(postTitle).concat(groupAudio(groups.map(function (g) { return g.heading; })));
       const audioOut = util.languageNames(audio).join(', ');
-      const jobs = [];
-      groups.forEach(function (group) {
-        const gateways = group.embeds.filter(isGateway);
-        gateways.forEach(function (gateway) {
-          jobs.push({ group: group, gateway: gateway });
-        });
-      });
       const wanted = type === 'tv' ? { season: season, episode: episode } : null;
-      const results = await http.parallelMap(jobs, GATEWAY_LIMIT, function (job) {
-        return resolveGateway(net, job.gateway, postUrl, deadline, wanted);
-      });
-      const candidates = [];
-      jobs.forEach(function (job, j) {
-        (results[j] || []).forEach(function (item) {
-          if (!item || !item.url) return;
-          candidates.push({ group: job.group, url: item.url, server: item.server || '' });
+      // One heading lists one file; its gateways are mirrors of it. Resolve
+      // groups in parallel but stop at the first working mirror per group
+      // instead of resolving every mirror before picking.
+      const groupResults = await http.parallelMap(groups, 6, async function (group) {
+        if (Date.now() > deadline) return null;
+        const gateways = group.embeds.filter(isGateway);
+        // Vcloud mirrors first: their R2 finals are fast direct files and
+        // carry the Vcloud server label; other mirrors stay as fallbacks.
+        gateways.sort(function (a, b) {
+          const av = /^https?:\/\/vcloud\./i.test(a) ? 0 : 1;
+          const bv = /^https?:\/\/vcloud\./i.test(b) ? 0 : 1;
+          return av - bv;
         });
+        for (let gi = 0; gi < Math.min(gateways.length, 3); gi += 1) {
+          if (Date.now() > deadline) break;
+          const items = await resolveGateway(net, gateways[gi], postUrl, deadline, wanted);
+          const usable = (items || []).filter(function (item) {
+            return item && item.url && !filehost.isArchiveUrl(item.url);
+          });
+          usable.sort(function (a, b) { return finalRank(a) - finalRank(b); });
+          if (usable.length) return { group: group, url: usable[0].url, server: usable[0].server || '' };
+        }
+        return null;
       });
-      // One heading lists one file; its gateways are mirrors of it, so keep
-      // only the first playable direct per group instead of every mirror.
+      const candidates = groupResults.filter(Boolean);
       const picks = await dropBadPicks(net, groupPicks(candidates, seen), base + '/', deadline, wanted);
       picks.forEach(function (pick) {
         const group = pick.group;
@@ -502,7 +514,8 @@ async function resolveGateway(net, gatewayUrl, referer, deadline, wanted) {
   let body = '';
   try {
     body = await net.getText(gatewayUrl, {
-      timeoutMs: 15000,
+      timeoutMs: budgetMs(deadline, 8000) || 1,
+      deadline: deadline,
       headers: { Referer: referer, 'User-Agent': http.DEFAULT_UA, Accept: 'text/html' },
     });
   } catch (e) { return []; }
@@ -519,7 +532,7 @@ async function resolveGateway(net, gatewayUrl, referer, deadline, wanted) {
     if (seenEmbed[url]) return;
     seenEmbed[url] = true;
     jobs.push(function () {
-      return resolveFastdl(net, url, gatewayUrl).then(function (direct) {
+      return resolveFastdl(net, url, gatewayUrl, deadline).then(function (direct) {
         return direct ? [{ url: direct, server: 'FastDL' }] : [];
       });
     });
@@ -541,14 +554,25 @@ async function resolveGateway(net, gatewayUrl, referer, deadline, wanted) {
       out.push(item);
     });
   });
+  out.sort(function (a, b) { return finalRank(a) - finalRank(b); });
   return out;
 }
 
-async function resolveFastdl(net, embedUrl, referer) {
+// Vcloud R2 finals first: fast direct files carrying the Vcloud label.
+function finalRank(item) {
+  const url = String((item && item.url) || '');
+  if (/r2\.cloudflarestorage\.com|\.r2\.dev\//i.test(url)) return 0;
+  if (/^Vcloud/i.test(String((item && item.server) || ''))) return 1;
+  if (/workers\.dev/i.test(url)) return 2;
+  return 3;
+}
+
+async function resolveFastdl(net, embedUrl, referer, deadline) {
   let body = '';
   try {
     body = await net.getText(embedUrl, {
-      timeoutMs: 15000,
+      timeoutMs: budgetMs(deadline, 8000) || 1,
+      deadline: deadline,
       headers: { Referer: referer, 'User-Agent': http.DEFAULT_UA, Accept: 'text/html' },
     });
   } catch (e) { return ''; }
@@ -563,7 +587,8 @@ async function resolveVcloud(net, vcloudUrl, referer, deadline, wanted) {
   let page = '';
   try {
     page = await net.getText(vcloudUrl, {
-      timeoutMs: 15000,
+      timeoutMs: budgetMs(deadline, 8000) || 1,
+      deadline: deadline,
       headers: { Referer: referer, 'User-Agent': http.DEFAULT_UA },
     });
   } catch (e) { return []; }
@@ -583,7 +608,7 @@ async function resolveVcloud(net, vcloudUrl, referer, deadline, wanted) {
     if (deadline && Date.now() > deadline - 300) return [];
     let token = '';
     try {
-      token = await net.get2Text(inner, { timeoutMs: 15000, headers: { Referer: vcloudUrl, 'User-Agent': http.DEFAULT_UA } });
+      token = await net.get2Text(inner, { timeoutMs: budgetMs(deadline, 8000) || 1, deadline: deadline, headers: { Referer: vcloudUrl, 'User-Agent': http.DEFAULT_UA } });
     } catch (e) { token = ''; }
     if (!token) continue;
     const found = vcloudLinks(token);

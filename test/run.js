@@ -2317,42 +2317,42 @@ test('invalid style falls back to the default signature', function () {
 test('sub-server name joins the heading from the stream host', function () {
   const raw = { url: 'https://bcdnxw.hakunaymatata.com/resource/x.mp4', quality: '1080p', height: 1080, language: 'English' };
   const out = styles.renderNameTitle({ id: 'moviebox', name: 'MovieBox' }, raw, { type: 'movie', season: 0, episode: 0 }, 'indstream');
-  assert.strictEqual(out.name, 'IND 1080p · MovieBox hakunaymatata');
+  assert.strictEqual(out.name, 'IND 1080p · MovieBox · hakunaymatata');
 });
 test('a plain declared sub-server wins over a generic stream host', function () {
   const raw = { url: 'https://hls.dramahot.top/x.m3u8', quality: '1080p', height: 1080, server: 'ZokoAnime' };
   const out = styles.renderNameTitle({ id: 'hianime', name: 'Hianime' }, raw, { type: 'movie', season: 0, episode: 0 }, 'indstream');
-  assert.strictEqual(out.name, 'IND 1080p · Hianime ZokoAnime');
+  assert.strictEqual(out.name, 'IND 1080p · Hianime · ZokoAnime');
   const rockRaw = { url: 'https://planetaryodyssey.xyz/x.m3u8', quality: '1080p', height: 1080, server: 'Nova' };
   const rockOut = styles.renderNameTitle({ id: 'vidrock', name: 'VidRock' }, rockRaw, { type: 'movie', season: 0, episode: 0 }, 'indstream');
-  assert.strictEqual(rockOut.name, 'IND 1080p · VidRock Nova');
+  assert.strictEqual(rockOut.name, 'IND 1080p · VidRock · Nova');
 });
 test('a declared sub-server wins over host derivation', function () {
   const raw = { url: 'https://bucket.r2.cloudflarestorage.com/x.mkv', quality: '2160p', height: 2160, server: 'Vcloud(flsv2)', language: 'Hindi, English' };
   const out = styles.renderNameTitle({ id: 'vegamovies', name: 'Vegamovies' }, raw, { type: 'movie', season: 0, episode: 0 }, 'indstream');
-  assert.strictEqual(out.name, 'IND 4K · Vegamovies Vcloud(flsv2)');
+  assert.strictEqual(out.name, 'IND 4K · Vegamovies · Vcloud(flsv2)');
 });
 test('sub-server joins headings in the other styles too', function () {
   const raw = { url: 'https://bcdnxw.hakunaymatata.com/resource/x.mp4', quality: '1080p', height: 1080, language: 'English' };
   const ctx = { type: 'movie', season: 0, episode: 0 };
   const provider = { id: 'moviebox', name: 'MovieBox' };
-  assert.strictEqual(styles.renderNameTitle(provider, raw, ctx, 'lightgdrive').name, 'MovieBox 1080p hakunaymatata');
-  assert.strictEqual(styles.renderNameTitle(provider, raw, ctx, 'torbox').name, 'MovieBox (1080p) hakunaymatata');
+  assert.strictEqual(styles.renderNameTitle(provider, raw, ctx, 'lightgdrive').name, 'MovieBox 1080p · hakunaymatata');
+  assert.strictEqual(styles.renderNameTitle(provider, raw, ctx, 'torbox').name, 'MovieBox (1080p) · hakunaymatata');
   assert.ok(styles.renderNameTitle(provider, raw, ctx, 'prism').name.indexOf('hakunaymatata') >= 0);
 });
 test('file-host brands keep their own name over a plain gateway label', function () {
   const onPx = { url: 'https://pixeldrain.dev/api/file/abc?download', quality: '1080p', height: 1080, server: 'HubCloud' };
   assert.strictEqual(
     styles.renderNameTitle({ id: 'hub4k', name: '4KHDHub' }, onPx, { type: 'movie', season: 0, episode: 0 }, 'indstream').name,
-    'IND 1080p · 4KHDHub Pixeldrain');
+    'IND 1080p · 4KHDHub · Pixeldrain');
   const onR2 = { url: 'https://bucket.r2.cloudflarestorage.com/x.mkv', quality: '1080p', height: 1080, server: 'HubCloud' };
   assert.strictEqual(
     styles.renderNameTitle({ id: 'moviesdrive', name: 'MoviesDrive' }, onR2, { type: 'movie', season: 0, episode: 0 }, 'indstream').name,
-    'IND 1080p · MoviesDrive HubCloud');
+    'IND 1080p · MoviesDrive · HubCloud');
   const onGoogle = { url: 'https://video-downloads.googleusercontent.com/x', quality: '1080p', height: 1080, server: 'HubCloud' };
   assert.strictEqual(
     styles.renderNameTitle({ id: 'hub4k', name: '4KHDHub' }, onGoogle, { type: 'movie', season: 0, episode: 0 }, 'indstream').name,
-    'IND 1080p · 4KHDHub GDrive');
+    'IND 1080p · 4KHDHub · GDrive');
 });
 test('hostServerOf maps known hosts and skips generic or reserved ones', function () {
   assert.strictEqual(styles._test.hostServerOf('https://video-downloads.googleusercontent.com/x'), 'GDrive');

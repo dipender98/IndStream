@@ -171,7 +171,7 @@ function subServerOf(raw, providerName) {
 }
 
 function subSuffix(bits) {
-  return bits && bits.subServer ? ' ' + bits.subServer : '';
+  return bits && bits.subServer ? ' · ' + bits.subServer : '';
 }
 
 function declaredHeight(raw) {
