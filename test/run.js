@@ -735,6 +735,19 @@ test('provider egress proxy stays off unless configured', async function () {
   assert.strictEqual(typeof http.proxyEnabled, 'function');
   assert.strictEqual(http.proxyEnabled(), !!(process.env.EGRESS_PROXY_URL || '').trim());
 });
+test('egress proxy host patterns match globs and plain domains', async function () {
+  const pats = http._test.compileProxyHosts('vcloud.*, example.com, .ignored.org');
+  assert.strictEqual(http._test.matchesAnyProxyHost('vcloud.my', pats), true);
+  assert.strictEqual(http._test.matchesAnyProxyHost('vcloud.xyz', pats), true);
+  assert.strictEqual(http._test.matchesAnyProxyHost('VCLOUD.MY', pats), true);
+  assert.strictEqual(http._test.matchesAnyProxyHost('www.example.com', pats), true);
+  assert.strictEqual(http._test.matchesAnyProxyHost('example.com', pats), true);
+  assert.strictEqual(http._test.matchesAnyProxyHost('sub.ignored.org', pats), true);
+  assert.strictEqual(http._test.matchesAnyProxyHost('notexample.com', pats), false);
+  assert.strictEqual(http._test.matchesAnyProxyHost('vegamoviez.cv', pats), false);
+  assert.strictEqual(http._test.matchesAnyProxyHost('vcloud.my.evil.com', pats), false);
+  assert.strictEqual(http._test.compileProxyHosts('').length, 0);
+});
 
 section('hdhub');
 test('streamPath builds movie and tv paths from ids without metadata', async function () {

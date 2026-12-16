@@ -982,6 +982,6 @@ function splitConfig(pathname) {
 server.listen(PORT, HOST, function () {
   console.log('IndStream addon listening on http://' + HOST + ':' + PORT);
   console.log('Google login: ' + (LOGIN_ENABLED ? 'enabled' : 'disabled (guest only)'));
-  console.log('Provider egress: ' + (httpLib.proxyEnabled() ? 'proxy' : 'direct'));
+  console.log('Provider egress: ' + httpLib.egressSummary());
   refreshProviderStatus().catch(function () {}).then(scheduleProviderStatus);
 });

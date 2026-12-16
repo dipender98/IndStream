@@ -47,6 +47,42 @@ function proxyEnabled() {
   return !!proxyDispatcher;
 }
 
+// Optional host patterns (EGRESS_PROXY_HOSTS, comma-separated globs like
+// "vcloud.*" or plain domains) restricting the proxy to blocked hosts only;
+// unset means every request goes through the proxy.
+let proxyPatterns = [];
+function compileProxyHosts(raw) {
+  const out = [];
+  String(raw || '').split(',').forEach(function (part) {
+    const entry = String(part || '').trim().toLowerCase().replace(/\.$/, '');
+    if (!entry) return;
+    const esc = function (s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); };
+    if (entry.indexOf('*') >= 0) {
+      out.push(new RegExp('^' + entry.split('*').map(esc).join('[^.]*') + '$'));
+    } else {
+      out.push(new RegExp('(^|\\.)' + esc(entry.replace(/^\./, '')) + '$'));
+    }
+  });
+  return out;
+}
+function matchesAnyProxyHost(hostname, patterns) {
+  const list = patterns || proxyPatterns;
+  const host = String(hostname || '').toLowerCase().replace(/^\[/, '').replace(/\]$/, '').replace(/\.$/, '');
+  return list.some(function (re) { return re.test(host); });
+}
+function useProxyFor(url) {
+  if (!proxyDispatcher) return false;
+  if (!proxyPatterns.length) return true;
+  let host = '';
+  try { host = new URL(url).hostname; } catch (e) { return true; }
+  return matchesAnyProxyHost(host, proxyPatterns);
+}
+proxyPatterns = compileProxyHosts(process.env.EGRESS_PROXY_HOSTS);
+function egressSummary() {
+  if (!proxyDispatcher) return 'direct';
+  return proxyPatterns.length ? 'proxy(selective x' + proxyPatterns.length + ')' : 'proxy';
+}
+
 function noop() {}
 
 function baseHeaders(extra) {
@@ -226,7 +262,7 @@ async function request(url, options) {
     redirect: 'follow',
   };
   if (guard.signal) init.signal = guard.signal;
-  if (proxyDispatcher) init.dispatcher = proxyDispatcher;
+  if (useProxyFor(url)) init.dispatcher = proxyDispatcher;
   if (opts.body != null) init.body = opts.body;
   if (opts.credentials) init.credentials = opts.credentials;
 
@@ -320,20 +356,26 @@ function postText(url, body, options) {
 // caller's headers (a stock browser UA can be the trigger for a 403).
 const h2Sessions = new Map();
 
-function pooledH2Session(origin) {
-  const hit = h2Sessions.get(origin);
+function h2PoolKey(origin, viaProxy) {
+  return (viaProxy ? 'p:' : 'd:') + origin;
+}
+
+function pooledH2Session(origin, viaProxy) {
+  const key = h2PoolKey(origin, viaProxy);
+  const hit = h2Sessions.get(key);
   if (hit && !hit.session.destroyed && Date.now() - hit.usedAt < 120000) {
     hit.usedAt = Date.now();
     return hit.session;
   }
   if (hit) {
     try { hit.session.destroy(); } catch (error) { /* ignore */ }
-    h2Sessions.delete(origin);
+    h2Sessions.delete(key);
   }
   return null;
 }
 
-function trackH2Session(origin, session) {
+function trackH2Session(origin, session, viaProxy) {
+  const key = h2PoolKey(origin, viaProxy);
   while (h2Sessions.size >= 32) {
     const oldest = h2Sessions.keys().next().value;
     const entry = h2Sessions.get(oldest);
@@ -342,9 +384,9 @@ function trackH2Session(origin, session) {
   }
   if (typeof session.unref === 'function') session.unref();
   const entry = { session: session, usedAt: Date.now() };
-  h2Sessions.set(origin, entry);
+  h2Sessions.set(key, entry);
   const evict = function () {
-    if (h2Sessions.get(origin) === entry) h2Sessions.delete(origin);
+    if (h2Sessions.get(key) === entry) h2Sessions.delete(key);
   };
   session.on('error', evict);
   session.on('close', evict);
@@ -352,9 +394,9 @@ function trackH2Session(origin, session) {
 }
 
 function h2SessionFor(origin) {
-  const hit = pooledH2Session(origin);
+  const hit = pooledH2Session(origin, false);
   if (hit) return hit;
-  return trackH2Session(origin, http2.connect(origin));
+  return trackH2Session(origin, http2.connect(origin), false);
 }
 
 // Opens a socket to the origin through the configured proxy (CONNECT, then
@@ -464,7 +506,7 @@ function proxyTunnelSocket(origin, timeoutMs) {
 }
 
 function h2SessionViaProxy(origin, timeoutMs) {
-  const hit = pooledH2Session(origin);
+  const hit = pooledH2Session(origin, true);
   if (hit) return Promise.resolve(hit);
   return proxyTunnelSocket(origin, timeoutMs).then(function (socket) {
     let session;
@@ -476,7 +518,7 @@ function h2SessionViaProxy(origin, timeoutMs) {
       try { socket.destroy(); } catch (err) { /* ignore */ }
       throw e;
     }
-    return trackH2Session(origin, session);
+    return trackH2Session(origin, session, true);
   });
 }
 
@@ -539,7 +581,7 @@ function requestH2Once(url, options) {
       resolve(value);
     }
 
-    const acquire = proxyDispatcher
+    const acquire = useProxyFor(url)
       ? h2SessionViaProxy(parsed.origin, Number(opts.timeoutMs) || 12000)
       : Promise.resolve().then(function () { return h2SessionFor(parsed.origin); });
     acquire.then(function (sess) {
@@ -809,5 +851,10 @@ module.exports = {
   parallelMap: parallelMap,
   firstSuccess: firstSuccess,
   proxyEnabled: proxyEnabled,
+  egressSummary: egressSummary,
   withTimeout: withTimeout,
+  _test: {
+    compileProxyHosts: compileProxyHosts,
+    matchesAnyProxyHost: matchesAnyProxyHost,
+  },
 };
