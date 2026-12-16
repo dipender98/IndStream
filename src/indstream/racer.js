@@ -37,14 +37,18 @@ function race(providers, context, normalize) {
     // Stop waiting on stragglers once enough streams have landed and the
     // productive providers have gone quiet, or when only two providers are
     // still out and a usable list already exists; status probes need every settle.
+    // A pending slow-tagged provider is waited out to its cap (unless the haul
+    // is already large) so a slow source is not stranded by fast ones.
     const earlyFinish = !context.onProviderResult;
+    const settledFlags = providers.map(function () { return false; });
     const earlyTimer = earlyFinish ? setInterval(function () {
       if (finished) return;
       const now = Date.now();
       const elapsed = now - startedAtAll;
+      const slowPending = providers.some(function (p, idx) { return p.speed === 'slow' && !settledFlags[idx]; });
       if (collected.length >= 10 && elapsed >= 1200 && now - lastProductiveAt >= 600) return finish();
-      if (collected.length >= 6 && elapsed >= 1000 && settled >= total - 2) return finish();
-      if (collected.length >= 5 && elapsed >= 1500 && settled >= total - 1) return finish();
+      if (!slowPending && collected.length >= 6 && elapsed >= 1000 && settled >= total - 2) return finish();
+      if (!slowPending && collected.length >= 5 && elapsed >= 1500 && settled >= total - 1) return finish();
       if (collected.length >= 20 && elapsed >= 2000 && now - lastProductiveAt >= 400) return finish();
     }, 100) : null;
     if (earlyTimer && typeof earlyTimer.unref === 'function') earlyTimer.unref();
@@ -64,7 +68,8 @@ function race(providers, context, normalize) {
       resolve(collected.slice());
     }
 
-    function settle() {
+    function settle(idx) {
+      if (idx != null) settledFlags[idx] = true;
       settled += 1;
       if (settled >= total) finish();
     }
@@ -129,7 +134,7 @@ function race(providers, context, normalize) {
           Array.prototype.push.apply(collected, normalized);
           lastProductiveAt = Date.now();
         }
-        settle();
+        settle(i);
       });
     });
   });

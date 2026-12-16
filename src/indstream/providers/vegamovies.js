@@ -604,11 +604,14 @@ async function resolveVcloud(net, vcloudUrl, referer, deadline, wanted) {
   const inner = decode(m[1]);
   if (!inner || inner.indexOf('http') !== 0) return [];
   // The token page signs a fresh set per request, so a blank page is worth one retry.
+  // HTTP/1.1 first reuses the pooled tunnel from the page fetch; HTTP/2 is the fallback.
   for (let attempt = 0; attempt < 2; attempt += 1) {
     if (deadline && Date.now() > deadline - 300) return [];
     let token = '';
     try {
-      token = await net.get2Text(inner, { timeoutMs: budgetMs(deadline, 8000) || 1, deadline: deadline, headers: { Referer: vcloudUrl, 'User-Agent': http.DEFAULT_UA } });
+      token = attempt === 0
+        ? await net.getText(inner, { timeoutMs: budgetMs(deadline, 8000) || 1, deadline: deadline, headers: { Referer: vcloudUrl, 'User-Agent': http.DEFAULT_UA } })
+        : await net.get2Text(inner, { timeoutMs: budgetMs(deadline, 8000) || 1, deadline: deadline, headers: { Referer: vcloudUrl, 'User-Agent': http.DEFAULT_UA } });
     } catch (e) { token = ''; }
     if (!token) continue;
     const found = vcloudLinks(token);

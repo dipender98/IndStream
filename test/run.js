@@ -2155,6 +2155,30 @@ test('racer finishes early instead of waiting out slow stragglers', async functi
   assert.strictEqual(out.length, 10);
   assert.ok(elapsed < 2500, 'race took ' + elapsed + 'ms, stragglers were not cut');
 });
+test('racer waits out a pending slow-tagged provider', async function () {
+  const mk = function (id, streams, ms) {
+    return {
+      id: id, name: id.toUpperCase(), raceTimeoutMs: 6000,
+      resolve: function () {
+        return new Promise(function (resolve) {
+          setTimeout(function () {
+            resolve(streams.map(function (n) { return { url: 'https://example.com/' + id + n + '.m3u8' }; }));
+          }, ms);
+        });
+      },
+    };
+  };
+  const slow = mk('slowtag', [1], 1800);
+  slow.speed = 'slow';
+  const providers = [mk('a', [1, 2], 0), mk('b', [1, 2], 0), mk('c', [1, 2], 0), mk('d', [], 300), slow, mk('e', [], 9000)];
+  const startedAt = Date.now();
+  const out = await racer.race(providers, { settings: {}, log: function () {} }, function (raw, provider) {
+    return { url: raw.url, provider: provider.name };
+  });
+  const elapsed = Date.now() - startedAt;
+  assert.ok(out.some(function (s) { return s.provider === 'SLOWTAG'; }), 'slow-tagged provider was stranded');
+  assert.ok(elapsed >= 1700 && elapsed < 4000, 'race took ' + elapsed + 'ms');
+});
 test('racer status probes still wait for every provider', async function () {
   const reported = [];
   const providers = [
