@@ -65,7 +65,7 @@ const DEFAULT_CFG = {
   streamStyle: styles.DEFAULT_STYLE,
   minQuality: '720',
   resultLimit: '0',
-  requestTimeout: '5',
+  requestTimeout: '7',
   minSize: '0',
   maxSize: '0',
   includeDash: true,
@@ -328,7 +328,7 @@ async function checkProviderStatus() {
   const runGroup = function (probes, group) {
     if (!group.length) return Promise.resolve();
     const ids = group.map(function (p) { return p.id; });
-    const cfg = Object.assign({}, DEFAULT_CFG, { p: ids, sourceOrder: ids, requestTimeout: '5', debug: false, resultLimit: 0 });
+    const cfg = Object.assign({}, DEFAULT_CFG, { p: ids, sourceOrder: ids, requestTimeout: '7', debug: false, resultLimit: 0 });
     return (async function () {
       for (const probe of probes) {
         try { await resolveStreams(probe.id, probe.type, probe.season, probe.episode, cfg, record); } catch (e) {}
@@ -522,7 +522,7 @@ function sanitizeConfigFromApi(raw) {
     }
     if (key === 'requestTimeout') {
       const t = String(v);
-      if (['5', '7', '10', '15', '30'].indexOf(t) >= 0) out.requestTimeout = t;
+      if (['5', '7', '10', '15'].indexOf(t) >= 0) out.requestTimeout = t;
       return;
     }
     if (key === 'minSize' || key === 'maxSize') {

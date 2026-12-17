@@ -103,7 +103,7 @@ const DEFAULT_CFG = {
   qualityOrder: QUALITY_KEYS.slice(),
   qualityOff: [],
   resultLimit: '0',
-  requestTimeout: '5',
+  requestTimeout: '7',
   minSize: '0',
   maxSize: '0',
   includeDash: true,
@@ -228,7 +228,7 @@ function sanitizeCfg(raw) {
   merged.qualityOff = quality.qualityOff;
   delete merged.minQuality;
   merged.resultLimit = ['0', '20', '40', '80'].indexOf(String(merged.resultLimit)) >= 0 ? String(merged.resultLimit) : DEFAULT_CFG.resultLimit;
-  merged.requestTimeout = ['5', '7', '10', '15', '30'].indexOf(String(merged.requestTimeout)) >= 0 ? String(merged.requestTimeout) : DEFAULT_CFG.requestTimeout;
+  merged.requestTimeout = ['5', '7', '10', '15'].indexOf(String(merged.requestTimeout)) >= 0 ? String(merged.requestTimeout) : DEFAULT_CFG.requestTimeout;
   const sizeOptions = ['0', '1', '2', '5', '10', '20', '50', '100', '200'];
   merged.minSize = sizeOptions.indexOf(String(merged.minSize)) >= 0 ? String(merged.minSize) : DEFAULT_CFG.minSize;
   merged.maxSize = sizeOptions.indexOf(String(merged.maxSize)) >= 0 ? String(merged.maxSize) : DEFAULT_CFG.maxSize;

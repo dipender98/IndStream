@@ -11,7 +11,7 @@ const SIZE_SELECT_OPTIONS = SIZE_OPTIONS.map(function (value) {
 
 const CORE_DEFAULTS = {
   resultLimit: '0',
-  requestTimeout: '5',
+  requestTimeout: '7',
   minSize: '0',
   maxSize: '0',
   probeQuality: false,
@@ -54,13 +54,12 @@ const SETTINGS_LAYOUT = [
     key: 'requestTimeout',
     label: 'Provider timeout',
     description: 'Upper bound for a single provider. Providers that finish sooner still return first.',
-    defaultValue: '5',
+    defaultValue: '7',
     options: [
       { label: '5 seconds', value: '5' },
       { label: '7 seconds', value: '7' },
       { label: '10 seconds', value: '10' },
       { label: '15 seconds', value: '15' },
-      { label: '30 seconds', value: '30' },
     ],
   },
   {
@@ -203,7 +202,7 @@ function getSettings() {
     qualityOrder: quality.qualityOrder,
     qualityOff: quality.qualityOff,
     resultLimit: Number(pick(merged.resultLimit, ['0', '20', '40', '80'], DEFAULTS.resultLimit)),
-    requestTimeout: Number(pick(merged.requestTimeout, ['5', '7', '10', '15', '30'], DEFAULTS.requestTimeout)),
+    requestTimeout: Number(pick(merged.requestTimeout, ['5', '7', '10', '15'], DEFAULTS.requestTimeout)),
     minSize: pick(merged.minSize, SIZE_OPTIONS, DEFAULTS.minSize),
     maxSize: pick(merged.maxSize, SIZE_OPTIONS, DEFAULTS.maxSize),
     probeQuality: normalizeBool(merged.probeQuality, DEFAULTS.probeQuality),
@@ -212,7 +211,7 @@ function getSettings() {
     debug: normalizeBool(merged.debug, DEFAULTS.debug),
     streamStyle: pick(merged.streamStyle, styles.STYLE_IDS, DEFAULTS.streamStyle),
   };
-  if (!settings.requestTimeout) settings.requestTimeout = 5;
+  if (!settings.requestTimeout) settings.requestTimeout = 7;
   return settings;
 }
 

@@ -610,7 +610,7 @@ test('defaults', function () {
   assert.strictEqual(s.hideNonSeekable, false);
   assert.strictEqual(s.minSize, '0');
   assert.strictEqual(s.maxSize, '0');
-  assert.strictEqual(s.requestTimeout, 5);
+  assert.strictEqual(s.requestTimeout, 7);
 });
 test('size limits are normalized to whole GB choices', function () {
   globalThis.SCRAPER_SETTINGS = JSON.stringify({ minSize: '2', maxSize: '0.5' });
@@ -2534,31 +2534,31 @@ test('every provider gets the full selected timeout', function () {
   assert.strictEqual(racer.capOf({ raceTimeoutMs: 12000 }, { requestTimeout: 10 }), 10000);
   assert.strictEqual(racer.capOf({ raceTimeoutMs: 3000 }, { requestTimeout: 10 }), 10000);
 });
-test('default provider timeout is 5s in every layer', function () {
-  assert.strictEqual(settings.getSettings().requestTimeout, 5);
+test('default provider timeout is 7s in every layer', function () {
+  assert.strictEqual(settings.getSettings().requestTimeout, 7);
   const root = path.join(__dirname, '..');
   const server = fs.readFileSync(path.join(root, 'index.js'), 'utf8');
   const ui = fs.readFileSync(path.join(root, 'public', 'app.js'), 'utf8');
-  assert.ok(/requestTimeout:\s*'5'/.test(server));
-  assert.ok(/requestTimeout:\s*'5'/.test(ui));
+  assert.ok(/requestTimeout:\s*'7'/.test(server));
+  assert.ok(/requestTimeout:\s*'7'/.test(ui));
 });
 test('http server timeout exceeds the largest selectable provider budget', function () {
   const src = fs.readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8');
   const match = src.match(/server\.requestTimeout\s*=\s*(\d+)/);
   assert.ok(match, 'server.requestTimeout must be set explicitly');
-  assert.ok(Number(match[1]) > 30000 + 9000, 'server timeout must outlast the 30s budget plus racer hard-stop margin');
+  assert.ok(Number(match[1]) > 15000 + 9000, 'server timeout must outlast the 15s budget plus racer hard-stop margin');
 });
-test('provider timeout options are 5s, 7s, 10s, 15s and 30s', function () {
+test('provider timeout options are 5s, 7s, 10s and 15s', function () {
   const root = path.join(__dirname, '..');
   const layout = settings.SETTINGS_LAYOUT.filter(function (item) { return item.key === 'requestTimeout'; })[0];
-  assert.deepStrictEqual(layout.options.map(function (opt) { return opt.value; }), ['5', '7', '10', '15', '30']);
+  assert.deepStrictEqual(layout.options.map(function (opt) { return opt.value; }), ['5', '7', '10', '15']);
   const html = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
   const buttons = html.match(/<button data-value="(\d+)" type="button"[^>]*>\d+s<\/button>/g) || [];
-  assert.deepStrictEqual(buttons.map(function (tag) { return tag.match(/data-value="(\d+)"/)[1]; }), ['5', '7', '10', '15', '30']);
+  assert.deepStrictEqual(buttons.map(function (tag) { return tag.match(/data-value="(\d+)"/)[1]; }), ['5', '7', '10', '15']);
   const ui = fs.readFileSync(path.join(root, 'public', 'app.js'), 'utf8');
-  assert.ok(/\['5', '7', '10', '15', '30'\]/.test(ui));
+  assert.ok(/\['5', '7', '10', '15'\]/.test(ui));
   const server = fs.readFileSync(path.join(root, 'index.js'), 'utf8');
-  assert.ok(/\['5', '7', '10', '15', '30'\]/.test(server));
+  assert.ok(/\['5', '7', '10', '15'\]/.test(server));
 });
 
 section('cache');
