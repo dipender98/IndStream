@@ -328,6 +328,19 @@ already yields the same Google final, so it is not implemented.
 |---|---|---|---|
 | BollyFlix (`bollyflix`) | `new1.bollyflix.tours/search/{title}/page/1/` -> post quality blocks -> fastdlserver/gdflix mirrors -> unwrapped Google finals (TV: fxlinks index -> per-episode fastdlserver links) | Local (10 s budget): Inception 3 streams (1080p Hindi+English), Dune: Part Two 3 (incl. 2160p), RRR 2 (Hindi+Telugu), GOT S01E01/S01E05 correct-episode finals via fxlinks tags (direct-provider timing). Via the server at 10 s: movies 3 streams, TV 0 (meta wait + fxlinks hop + slow busycdn unwraps exceed the effective budget). Google finals stream (curl: 200, ~1.7 MB/s from here; Range ignored by Drive). **Fly (extraction probe): search/post 200, both probed blocks resolve to Google finals; slowest block 9.8 s sequential in the probe.** At the default 5 s budget movies settle only sometimes (deadline-aware partial returns). | **Added as opt-in 2026-12-14** (not Recommended: slow WP chain, TV marginal, catalogue overlaps HdHub/Vegamovies). Best working GDFlix-backend provider found; Vegamovies also resolves gdflix gateways when its posts carry them. Supersedes the 2026-12-03 "final files unusable" note for Bollyflix. |
 
+## Egress proxy probes (2026-12-17, this machine + Fly ord + cloud VMs)
+
+The `vegamovies` vcloud gateway chain is blocked from datacenter egress but
+works from residential IPs, so production traffic to `vcloud.*` goes through
+an authenticated HTTP CONNECT proxy (`EGRESS_PROXY_URL` +
+`EGRESS_PROXY_HOSTS=vcloud.*`; all other traffic stays direct).
+
+| Egress | Test | Result | Action |
+|---|---|---|---|
+| Fly machine direct; GCP VMs (us-central1 x2, us-east1 x1) | `curl https://vcloud.my/` from the host | HTTP 403 from Fly egress and from all 3 GCP IPs; residential IP returns HTTP 200 for the same URL | GCP rejected as proxy hosts. Fly direct egress unusable for this gateway. |
+| Home residential PC via ngrok TCP tunnel | Same curl through the tunnel; production `EGRESS_PROXY_URL` pointed at it | HTTP 200; production Vegamovies resolves worked through it | Used as interim production egress; watcher disabled 2026-12-17 after the Oracle host verified (autostart renamed `.disabled`, processes stopped). |
+| Oracle Mumbai VM (`VM.Standard.E2.1.Micro`, public IP `80.225.252.235`) | Root cause first: the Aug-2026 instance was unreachable on both its original OS and a fresh rebuild (SSH TCP timeout, cloud agent never reported). API check showed the VCN route table had zero rules (`route-rules: []`) and no Internet Gateway existed. Fresh-instance launches in AD-1 failed all day with "Out of capacity" (both E2.1.Micro and A1.Flex), so the existing VM was rebuilt instead (no new host needed). After creating the IGW + `0.0.0.0/0` route and rebuilding Ubuntu 24.04: VM curl HTTP 200; PC via proxy HTTP 200; Fly machine via proxy HTTP 200; app resolver inside the Fly machine: Inception -> Vcloud(FSLv2) 1080p+720p in 3.9 s | **Adopted as production egress 2026-12-17.** Authenticated proxy on TCP 3128 (systemd Node service; VCN security list + guest iptables; reboot persistence verified; unauthenticated/wrong-password requests refused). Watch-out: Always Free idle reclamation (CPU/network <20% over 7 days) — proxy traffic is light, monitor. |
+
 ## How to add a provider
 
 1. Read this file first; do not re-attempt a rejected source without new evidence.
