@@ -1876,6 +1876,16 @@ test('hubFileButtons prefers var pxl over the static pxl-1 href', function () {
   assert.strictEqual(buttons.length, 1);
   assert.strictEqual(buttons[0].url, 'https://pixeldrain.dev/api/file/REAL4567');
 });
+test('hubFileButtons labels bracket sub-servers and skips watch buttons', function () {
+  const markup =
+    '<a class="btn" href="https://bucket.r2.dev/movie.mkv">Download [FSLv2 Server]</a>' +
+    '<a class="btn" href="https://files.example.workers.dev/movie.mkv">Download File [64.89 GB]</a>' +
+    '<a class="btn" href="https://play.example.dev/watch/1">Watch Online</a>';
+  const buttons = filehost._test.hubFileButtons(markup);
+  assert.strictEqual(buttons.length, 2);
+  assert.strictEqual(buttons[0].server, 'HubCloud(FSLv2)');
+  assert.strictEqual(buttons[1].server, 'HubCloud');
+});
 test('isArchiveUrl catches signed archive links without a query-free suffix', function () {
   assert.strictEqual(filehost.isArchiveUrl('https://r2.example.com/hub2/movie.720p.zip?X-Amz-Signature=abc'), true);
   assert.strictEqual(filehost.isArchiveUrl('https://r2.example.com/hub2/movie.720p.mkv?X-Amz-Signature=abc'), false);
@@ -2178,6 +2188,34 @@ test('racer waits out a pending slow-tagged provider', async function () {
   const elapsed = Date.now() - startedAt;
   assert.ok(out.some(function (s) { return s.provider === 'SLOWTAG'; }), 'slow-tagged provider was stranded');
   assert.ok(elapsed >= 1700 && elapsed < 4000, 'race took ' + elapsed + 'ms');
+});
+test('racer waits out a slow provider even with a large fast haul', async function () {
+  const providers = [];
+  for (let i = 0; i < 6; i += 1) {
+    providers.push({
+      id: 'f' + i, name: 'F' + i, raceTimeoutMs: 8000,
+      resolve: async function () {
+        return [
+          { url: 'https://example.com/f' + i + 'a.m3u8' },
+          { url: 'https://example.com/f' + i + 'b.m3u8' },
+        ];
+      },
+    });
+  }
+  providers.push({
+    id: 'slowtag', name: 'SLOWTAG', speed: 'slow', raceTimeoutMs: 8000,
+    resolve: function () {
+      return new Promise(function (resolve) {
+        setTimeout(function () { resolve([{ url: 'https://example.com/slow.m3u8' }]); }, 2200);
+      });
+    },
+  });
+  const startedAt = Date.now();
+  const out = await racer.race(providers, { settings: {}, log: function () {} }, function (raw, provider) {
+    return { url: raw.url, provider: provider.name };
+  });
+  assert.ok(out.some(function (s) { return s.provider === 'SLOWTAG'; }), 'slow-tagged provider was stranded by a large fast haul');
+  assert.ok(Date.now() - startedAt >= 2000, 'race finished before the slow provider settled');
 });
 test('racer status probes still wait for every provider', async function () {
   const reported = [];
@@ -2508,19 +2546,19 @@ test('http server timeout exceeds the largest selectable provider budget', funct
   const src = fs.readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8');
   const match = src.match(/server\.requestTimeout\s*=\s*(\d+)/);
   assert.ok(match, 'server.requestTimeout must be set explicitly');
-  assert.ok(Number(match[1]) > 10000 + 9000, 'server timeout must outlast the 10s budget plus racer hard-stop margin');
+  assert.ok(Number(match[1]) > 30000 + 9000, 'server timeout must outlast the 30s budget plus racer hard-stop margin');
 });
-test('provider timeout options are only 5s, 7s and 10s', function () {
+test('provider timeout options are 5s, 7s, 10s, 15s and 30s', function () {
   const root = path.join(__dirname, '..');
   const layout = settings.SETTINGS_LAYOUT.filter(function (item) { return item.key === 'requestTimeout'; })[0];
-  assert.deepStrictEqual(layout.options.map(function (opt) { return opt.value; }), ['5', '7', '10']);
+  assert.deepStrictEqual(layout.options.map(function (opt) { return opt.value; }), ['5', '7', '10', '15', '30']);
   const html = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
   const buttons = html.match(/<button data-value="(\d+)" type="button"[^>]*>\d+s<\/button>/g) || [];
-  assert.deepStrictEqual(buttons.map(function (tag) { return tag.match(/data-value="(\d+)"/)[1]; }), ['5', '7', '10']);
+  assert.deepStrictEqual(buttons.map(function (tag) { return tag.match(/data-value="(\d+)"/)[1]; }), ['5', '7', '10', '15', '30']);
   const ui = fs.readFileSync(path.join(root, 'public', 'app.js'), 'utf8');
-  assert.ok(/\['5', '7', '10'\]/.test(ui));
+  assert.ok(/\['5', '7', '10', '15', '30'\]/.test(ui));
   const server = fs.readFileSync(path.join(root, 'index.js'), 'utf8');
-  assert.ok(/\['5', '7', '10'\]/.test(server));
+  assert.ok(/\['5', '7', '10', '15', '30'\]/.test(server));
 });
 
 section('cache');

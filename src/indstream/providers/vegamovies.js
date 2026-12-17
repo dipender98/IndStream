@@ -101,17 +101,16 @@ module.exports = {
 
     const out = [];
     const seen = {};
-    const posts = await http.parallelMap(ranked, 3, function (hit) {
-      if (Date.now() > deadline) return '';
-      return net.getText(hit.url, {
-        timeoutMs: 15000,
-        headers: { Referer: base + '/', 'User-Agent': http.DEFAULT_UA },
-      });
-    });
     for (let i = 0; i < ranked.length; i += 1) {
       if (Date.now() > deadline) break;
       const postUrl = ranked[i].url;
-      const post = posts[i] || '';
+      let post = '';
+      try {
+        post = await net.getText(postUrl, {
+          timeoutMs: 15000,
+          headers: { Referer: base + '/', 'User-Agent': http.DEFAULT_UA },
+        });
+      } catch (e) { post = ''; }
       if (!post) continue;
       const postTitle = ((post.match(OG_TITLE_RE) || post.match(HTML_TITLE_RE) || [])[1] || ranked[i].title).trim();
       const groups = extractDownloadGroups(post)

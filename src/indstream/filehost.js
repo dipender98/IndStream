@@ -72,6 +72,19 @@ function jsRedirectTarget(pageHtml) {
   return '';
 }
 
+function serverLabelForUrl(url) {
+  let host = '';
+  try { host = new URL(String(url || '')).hostname.toLowerCase(); } catch (e) { return 'HubDrive'; }
+  if (host.indexOf('googleusercontent.') >= 0) return 'GDrive';
+  if (host.indexOf('hubcloud') >= 0) return 'HubCloud';
+  if (host.indexOf('pixeldrain') >= 0) return 'Pixeldrain';
+  if (host.indexOf('gdflix') >= 0) return 'GDFlix';
+  if (host.indexOf('filepress') >= 0) return 'FilePress';
+  if (host.indexOf('fastdl') >= 0) return 'FastDL';
+  if (host.indexOf('vcloud') >= 0) return 'Vcloud';
+  return 'HubDrive';
+}
+
 function hubFileButtons(pageHtml) {
   const headQ = util.parseHeight((html.firstTag(pageHtml, 'div', 'card-header') || {}).inner || '');
   const pxl = (String(pageHtml || '').match(PXL_VAR_RE) || [])[1] || '';
@@ -92,8 +105,15 @@ function hubFileButtons(pageHtml) {
     if (pixel) url = url.replace('/u/' + pixel[1], '/api/file/' + pixel[1]);
     if (seen[url]) return;
     seen[url] = true;
+    if (/watch\s*online/i.test(a.text || '')) return;
     const q = util.parseHeight(a.text);
-    out.push({ url: url, quality: q > 0 ? q + 'p' : headQ > 0 ? headQ + 'p' : '', language: util.languageLabel(a.text), server: 'HubCloud' });
+    const bracket = String(a.text || '').match(/\[([^\]]+)]/);
+    const tag = bracket ? bracket[1].trim().replace(/\s*\bserver\s*$/i, '').trim().slice(0, 20) : '';
+    const usableTag = tag && !/^(?:download|file|watch|play|get|stream|online)\b/i.test(tag) &&
+      !/\b(?:2160p|1440p|1080p|720p|480p|4k|uhd)\b/i.test(tag) &&
+      !/^\d+(?:\.\d+)?\s*(?:gb|mb|tb)\b/i.test(tag) && !util.languageNames(tag).length;
+    const server = /pixeldrain\./i.test(url) ? 'Pixeldrain' : (usableTag ? 'HubCloud(' + tag + ')' : 'HubCloud');
+    out.push({ url: url, quality: q > 0 ? q + 'p' : headQ > 0 ? headQ + 'p' : '', language: util.languageLabel(a.text), server: server });
   });
   return out;
 }
@@ -114,7 +134,7 @@ async function hubDriveFiles(driveUrl, referer, client, depth, seen, opts) {
       const direct = util.b64decode(reurl.slice(reurl.indexOf('r=') + 2).replace(/-/g, '+').replace(/_/g, '/'));
       if (direct) {
         const link = direct.slice(direct.indexOf('link=') + 5);
-        if (link.indexOf('http') === 0) return [{ url: link, quality: util.qualityText(link), language: '' }];
+        if (link.indexOf('http') === 0) return [{ url: link, quality: util.qualityText(link), language: '', server: serverLabelForUrl(link) }];
       }
     }
     const next = (index.match(HUB_DRIVE_NEXT_RE) || [])[0];
@@ -124,7 +144,7 @@ async function hubDriveFiles(driveUrl, referer, client, depth, seen, opts) {
   const page = await net.getText(url, { timeoutMs: Number(options.timeoutMs) || 10000, deadline: options.deadline, headers: { Referer: referer } });
   if (!page) return [];
   const google = googleVideoLink(page, url);
-  if (google) return [{ url: google, quality: util.qualityText(page), language: '' }];
+  if (google) return [{ url: google, quality: util.qualityText(page), language: '', server: 'GDrive' }];
 
   const tokenAbs = (page.match(TOKEN_URL_ABS_RE) || [])[0];
   const tokenRel = (page.match(TOKEN_URL_REL_RE) || [])[0];

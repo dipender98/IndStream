@@ -522,7 +522,7 @@ function sanitizeConfigFromApi(raw) {
     }
     if (key === 'requestTimeout') {
       const t = String(v);
-      if (['5', '7', '10'].indexOf(t) >= 0) out.requestTimeout = t;
+      if (['5', '7', '10', '15', '30'].indexOf(t) >= 0) out.requestTimeout = t;
       return;
     }
     if (key === 'minSize' || key === 'maxSize') {
