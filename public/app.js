@@ -51,7 +51,7 @@ const LANGS = ['Multi', 'Original'].concat(
 );
 
 const QUALITY_KEYS = ['2160', '1440', '1080', '720', 'auto', 'unknown'];
-const RECOMMENDED_IDS = ['hdhub', 'vidrift', 'vegamovies', 'vidrock', 'hianime', 'animeworld', 'toonix', 'bikiniflix', 'lemovie', 'play4u', 'vidlink', 'punkflix'];
+const RECOMMENDED_IDS = ['hdhub', 'vidrift', 'vegamovies', 'vidrock', 'animeworld', 'toonix', 'bikiniflix', 'lemovie', 'play4u', 'vidlink', 'punkflix'];
 const QUALITIES = [
   { id: '2160', name: '4K/2160p', mark: '4K', meta: '2160p and above' },
   { id: '1440', name: '2K/1440p', mark: '2K', meta: '1440p' },

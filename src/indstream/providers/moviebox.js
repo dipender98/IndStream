@@ -128,7 +128,7 @@ module.exports = {
     let mobileItems = [];
     let subjects = combinedSubjects(items, mobileItems, titles, type);
     // The mobile catalogue is a fallback only; it must not hold up web matches.
-    if (!subjects.length && type === 'movie' && Date.now() < deadline - 1500) {
+    if (!subjects.length && Date.now() < deadline - 1500) {
       try {
         mobileItems = await searchMobile(ctx, title);
       } catch (e) {
@@ -156,7 +156,7 @@ module.exports = {
           }
         });
         subjects = combinedSubjects(items, mobileItems, titles.concat(altTitles), type);
-        if (!subjects.length && type === 'movie' && Date.now() < deadline - 1500) {
+        if (!subjects.length && Date.now() < deadline - 1500) {
           const altMobile = await Promise.allSettled(altTitles.map(function (altTitle) {
             return searchMobile(ctx, altTitle);
           }));
@@ -368,7 +368,7 @@ async function mobileRequest(ctx, path, options) {
   const method = opts.method === 'POST' ? 'POST' : 'GET';
   const body = opts.body ? JSON.stringify(opts.body) : '';
   const net = ctx.http || http;
-  const useH2 = method === 'POST' && typeof net.requestH2 === 'function';
+  const canH2 = method === 'POST' && typeof net.requestH2 === 'function';
   let token = '';
   if (!opts.bootstrap) {
     token = await fetchMobileBearer(ctx);
@@ -390,10 +390,12 @@ async function mobileRequest(ctx, path, options) {
       signal: ctx.signal,
       headers: mobileHeaders(url, method, Date.now(), token, body),
     };
-    let res = useH2 ? await net.requestH2(url, requestOpts) : await net.request(url, requestOpts);
-    // Some hosts reject POST over one transport; fall back before giving up.
-    if (useH2 && (!res || !res.status || (!res.ok && !res.text))) {
-      res = await net.request(url, requestOpts);
+    let res = await net.request(url, requestOpts);
+    // The signed mobile POST is rejected over HTTP/2 (407 signature invalid);
+    // HTTP/1.1 works, so use it first and only fall back to HTTP/2 on failure.
+    if (canH2 && (!res || !res.ok)) {
+      const alt = await net.requestH2(url, requestOpts);
+      if (alt && alt.ok) res = alt;
     }
     if (!res || !res.status) continue;
     const tokenBefore = mobileTokenAt;
@@ -823,7 +825,7 @@ async function mobileSubjectStreams(ref, ctx) {
 
 async function subjectStreams(ref, baseHeaders, type, seasonKey, episodeKey, ctx) {
   const jobs = [];
-  if (ref.web && baseHeaders) {
+  if ((ref.web || ref.mobile) && baseHeaders) {
     jobs.push(webSubjectStreams(ref, baseHeaders, type, seasonKey, episodeKey, ctx));
   }
   if (ref.mobile && type === 'movie') {

@@ -314,14 +314,25 @@ function hubPostYearOk(htmlText, year) {
 
 function hub4kItems(htmlText) {
   const out = [];
+  const seen = {};
+  const push = function (item) {
+    if (!item || !item.gatewayUrls.length) return;
+    const key = item.title + '|' + item.gatewayUrls[0];
+    if (seen[key]) return;
+    seen[key] = true;
+    out.push(item);
+  };
   html.blocks(htmlText, 'div', 'download-item').forEach(function (block) {
     html.blocks(block.inner, 'div', 'episode-download-item').forEach(function (ep) {
-      out.push(itemFromBlock(ep));
+      push(itemFromBlock(ep));
     });
-    const item = itemFromBlock(block);
-    if (item) out.push(item);
+    push(itemFromBlock(block));
   });
-  return out.filter(function (item) { return item.gatewayUrls.length > 0; });
+  // Episode entries may also live in season containers outside download items.
+  html.blocks(htmlText, 'div', 'episode-download-item').forEach(function (ep) {
+    push(itemFromBlock(ep));
+  });
+  return out;
 }
 
 function itemFromBlock(block) {
@@ -350,7 +361,8 @@ function itemFromBlock(block) {
       size = tok;
     }
   });
-  const langs = badges.filter(function (badge) { return HUB_LANG_RE.test(badge); }).filter(function (v, i, arr) { return arr.indexOf(v) === i; }).join(' ');
+  let langs = badges.filter(function (badge) { return HUB_LANG_RE.test(badge); }).filter(function (v, i, arr) { return arr.indexOf(v) === i; }).join(' ');
+  if (!langs) langs = util.languageNames(titleText).join(', ');
 
   const gateways = [];
   const seen = {};

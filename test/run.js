@@ -1022,6 +1022,56 @@ test('mobileStreamsFromDetail keeps only unlocked hd rungs', function () {
   assert.strictEqual(out[0].size, '1 GB');
   assert.strictEqual(out[0].type, 'mp4');
 });
+test('searchMobile uses HTTP/1.1 first (HTTP/2 signature is rejected)', async function () {
+  const userHeader = { get: function (name) { return name === 'x-user' ? '{"token":"tok"}' : ''; } };
+  const calls = { http1: 0, h2: 0 };
+  const net = {
+    request: async function (url) {
+      calls.http1 += 1;
+      if (url.indexOf('tab-operating') >= 0) {
+        return { status: 200, ok: true, text: '{}', headers: userHeader };
+      }
+      return {
+        status: 200, ok: true, headers: {},
+        text: JSON.stringify({ data: { items: [{ subjectId: '42', title: 'Dune: Part Two' }] } }),
+      };
+    },
+    requestH2: async function () {
+      calls.h2 += 1;
+      return { status: 407, ok: false, text: '{"code":407}', headers: {} };
+    },
+  };
+  const ctx = { http: net, timeoutMs: 5000, deadline: Date.now() + 5000, log: function () {} };
+  const items = await moviebox._test.searchMobile(ctx, 'Dune: Part Two');
+  assert.strictEqual(items.length, 1);
+  assert.strictEqual(items[0].subjectId, '42');
+  assert.strictEqual(calls.h2, 0);
+});
+test('searchMobile falls back to HTTP/2 when HTTP/1.1 fails', async function () {
+  const userHeader = { get: function (name) { return name === 'x-user' ? '{"token":"tok"}' : ''; } };
+  const calls = { http1: 0, h2: 0 };
+  const net = {
+    request: async function (url) {
+      calls.http1 += 1;
+      if (url.indexOf('tab-operating') >= 0) {
+        return { status: 200, ok: true, text: '{}', headers: userHeader };
+      }
+      return { status: 407, ok: false, text: '{"code":407}', headers: {} };
+    },
+    requestH2: async function () {
+      calls.h2 += 1;
+      return {
+        status: 200, ok: true, headers: {},
+        text: JSON.stringify({ data: { items: [{ subjectId: '7', title: 'Game of Thrones S1' }] } }),
+      };
+    },
+  };
+  const ctx = { http: net, timeoutMs: 5000, deadline: Date.now() + 5000, log: function () {} };
+  const items = await moviebox._test.searchMobile(ctx, 'Game of Thrones');
+  assert.strictEqual(items.length, 1);
+  assert.strictEqual(items[0].subjectId, '7');
+  assert.ok(calls.h2 >= 1);
+});
 
 section('hub4k');
 test('hubParseCards', function () {
@@ -1047,6 +1097,24 @@ test('hub4kItems extracts title/size/langs/gateways', function () {
   assert.strictEqual(items[0].languages, 'Hindi, English');
   assert.strictEqual(items[0].gatewayUrls.length, 2);
   assert.strictEqual(items[0].gatewayUrls[0], 'https://greenmotors.club/?id=def');
+});
+test('hub4kItems finds episode entries in season containers', function () {
+  const markup =
+    '<div class="season-item episode-item">' +
+    '<div class="episode-content"><div class="episode-downloads">' +
+    '<div class="episode-download-item">' +
+    '<div class="episode-file-title">Some Show S01E01 1080p BluRay [Hindi DDP 2.0 + English DTS] File.mkv</div>' +
+    '<div class="episode-file-info"><span class="badge-psa">Episode-01</span>' +
+    '<span class="badge-size">12.93 GB</span></div>' +
+    '<div class="episode-links"><a href="https://greenmotors.club/?id=eps1">Download HubCloud</a></div>' +
+    '</div></div></div></div>';
+  const items = hub4k._test.hub4kItems(markup);
+  assert.strictEqual(items.length, 1);
+  assert.ok(items[0].title.indexOf('S01E01') >= 0);
+  assert.ok(items[0].languages.indexOf('Hindi') >= 0);
+  assert.ok(items[0].languages.indexOf('English') >= 0);
+  assert.strictEqual(items[0].gatewayUrls[0], 'https://greenmotors.club/?id=eps1');
+  assert.strictEqual(util.episodeMatches(items[0].title, 1, 1), true);
 });
 test('hubLangOf', function () {
   assert.strictEqual(hub4k._test.hubLangOf('Hindi'), 'Hindi');
