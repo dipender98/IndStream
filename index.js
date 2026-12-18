@@ -29,6 +29,7 @@ const vidrock = require('./src/indstream/providers/vidrock');
 const toonix = require('./src/indstream/providers/toonix');
 const play4u = require('./src/indstream/providers/play4u');
 const bingr = require('./src/indstream/providers/bingr');
+const insertunit = require('./src/indstream/providers/insertunit');
 const bikiniflix = require('./src/indstream/providers/bikiniflix');
 const lemovie = require('./src/indstream/providers/lemovie');
 const punkflix = require('./src/indstream/providers/punkflix');
@@ -40,7 +41,7 @@ const userStoreModule = require('./src/indstream/userStore');
 // resolution briefly; signed links stay valid far longer than this window.
 const streamCache = streamCacheModule.createTtlCache({ ttlMs: 120000, maxEntries: 400 });
 
-const ALL_PROVIDERS = [hdhub, vidrift, moviebox, hub4k, netmirror, vegamovies, vidlink, moviesdrive, allanime, hianime, animeworld, vidrock, toonix, play4u, bingr, bikiniflix, lemovie, punkflix, bollyflix];
+const ALL_PROVIDERS = [hdhub, vidrift, moviebox, hub4k, netmirror, vegamovies, vidlink, moviesdrive, allanime, hianime, animeworld, vidrock, toonix, play4u, bingr, insertunit, bikiniflix, lemovie, punkflix, bollyflix];
 
 // The default install selection; only sources with live-probe evidence belong here.
 const RECOMMENDED_IDS = ['hdhub', 'vidrift', 'vegamovies', 'vidrock', 'animeworld', 'toonix', 'bikiniflix', 'lemovie', 'play4u', 'vidlink', 'punkflix'];
