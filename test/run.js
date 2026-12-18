@@ -29,7 +29,7 @@ const hianime = require('../src/indstream/providers/hianime');
 const animeworld = require('../src/indstream/providers/animeworld');
 const play4u = require('../src/indstream/providers/play4u');
 const bingr = require('../src/indstream/providers/bingr');
-const insertunit = require('../src/indstream/providers/insertunit');
+const atlantic = require('../src/indstream/providers/atlantic');
 const bikiniflix = require('../src/indstream/providers/bikiniflix');
 const lemovie = require('../src/indstream/providers/lemovie');
 const punkflix = require('../src/indstream/providers/punkflix');
@@ -1478,22 +1478,17 @@ test('bingr watchUrl builds movie and episode pages', function () {
   assert.strictEqual(bingr._test.watchUrl('tv', 1399, 1, 2), 'https://bingr.st/watch/tv/1399/1/2');
 });
 
-section('insertunit');
-test('insertunit embedUrl builds movie and episode pages', function () {
-  assert.strictEqual(insertunit._test.embedUrl('movie', 'tt0499549', 0, 0), 'https://api.insertunit.ws/embed/imdb/tt0499549');
-  assert.strictEqual(insertunit._test.embedUrl('tv', 'tt0944947', 1, 2), 'https://api.insertunit.ws/embed/imdb/tt0944947?season=1&episode=2');
+section('atlantic');
+test('atlantic trackUrl builds movie and episode endpoints', function () {
+  assert.strictEqual(atlantic._test.trackUrl('movie', '19995', 0, 0), 'https://stream.hls.lol/mbox?tmdbId=19995&type=movie');
+  assert.strictEqual(atlantic._test.trackUrl('tv', '1399', 1, 2), 'https://stream.hls.lol/mbox?tmdbId=1399&type=tv&seasonId=1&episodeId=2');
 });
-test('insertunit masterUrls unescapes entities and dedupes', function () {
-  const html = 'src: "https:\\/\\/ab.interkh.com\\/x\\/master.m3u8?ha=1&amp;t=2" ' +
-    'alt: "https:\\/\\/ab.interkh.com\\/x\\/master.m3u8?ha=1&amp;t=2" ' +
-    'other: "https:\\/\\/fazhzcezbdi.interkh.com\\/y\\/master.m3u8?x=3"';
-  assert.deepStrictEqual(insertunit._test.masterUrls(html), [
-    'https://ab.interkh.com/x/master.m3u8?ha=1&t=2',
-    'https://fazhzcezbdi.interkh.com/y/master.m3u8?x=3',
-  ]);
-  assert.deepStrictEqual(insertunit._test.masterUrls(''), []);
-  assert.deepStrictEqual(insertunit._test.masterUrls(null), []);
-  assert.deepStrictEqual(insertunit._test.masterUrls('<html>no streams</html>'), []);
+test('atlantic heightOf parses quality strings', function () {
+  assert.strictEqual(atlantic._test.heightOf('1080p'), 1080);
+  assert.strictEqual(atlantic._test.heightOf('720p'), 720);
+  assert.strictEqual(atlantic._test.heightOf('480p'), 480);
+  assert.strictEqual(atlantic._test.heightOf('360p'), 360);
+  assert.strictEqual(atlantic._test.heightOf(''), 0);
 });
 
 section('bikiniflix');
@@ -2198,7 +2193,7 @@ test('registry contract', function () {
   const ids = {};
   assert.deepStrictEqual(
     providers.PROVIDERS.map(function (provider) { return provider.id; }),
-    ['hdhub', 'vidrift', 'moviebox', 'hub4k', 'netmirror', 'vegamovies', 'vidlink', 'moviesdrive', 'allanime', 'hianime', 'animeworld', 'vidrock', 'toonix', 'play4u', 'bingr', 'insertunit', 'bikiniflix', 'lemovie', 'punkflix', 'bollyflix']
+    ['hdhub', 'vidrift', 'moviebox', 'hub4k', 'netmirror', 'vegamovies', 'vidlink', 'moviesdrive', 'allanime', 'hianime', 'animeworld', 'vidrock', 'toonix', 'play4u', 'bingr', 'atlantic', 'bikiniflix', 'lemovie', 'punkflix', 'bollyflix']
   );
   providers.PROVIDERS.forEach(function (provider) {
     assert.ok(provider.id, 'missing id');
