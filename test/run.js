@@ -28,6 +28,7 @@ const allanime = require('../src/indstream/providers/allanime');
 const hianime = require('../src/indstream/providers/hianime');
 const animeworld = require('../src/indstream/providers/animeworld');
 const play4u = require('../src/indstream/providers/play4u');
+const bingr = require('../src/indstream/providers/bingr');
 const bikiniflix = require('../src/indstream/providers/bikiniflix');
 const lemovie = require('../src/indstream/providers/lemovie');
 const punkflix = require('../src/indstream/providers/punkflix');
@@ -194,6 +195,11 @@ test('episodeMatches/episodeOrSeason', function () {
   assert.strictEqual(util.episodeMatches('S01E05', 1, 6), false);
   assert.strictEqual(util.episodeMatches('Episode 5', 1, 5), true);
   assert.strictEqual(util.episodeMatches('Season 1 Complete', 1, 5), false);
+  assert.strictEqual(util.episodeMatches('Ep01 – 720p [560MB]', 1, 1), true);
+  assert.strictEqual(util.episodeMatches('Ep01 – 720p [560MB]', 1, 2), false);
+  assert.strictEqual(util.episodeMatches('S01 Ep02 720p', 1, 2), true);
+  assert.strictEqual(util.episodeMatches('S02 Ep01 720p', 1, 1), false);
+  assert.strictEqual(util.episodeMatches('1x03', 1, 3), true);
   assert.ok(util.seasonPackMatches('Season 1 Complete', 1));
   const groups = [
     { heading: 'Movie 1080p' },
@@ -932,6 +938,25 @@ test('combinedSubjects merges web and mobile rows', function () {
   assert.strictEqual(refs[0].detailPath, 'movie-abc');
   assert.strictEqual(refs[0].language, 'Hindi');
 });
+test('combinedSubjects merges season ranges across web and mobile rows', function () {
+  const refs = moviebox._test.combinedSubjects(
+    [{ subjectId: '20', title: 'Breaking Bad S1', subjectType: 2 }],
+    [{ subjectId: '20', title: 'Breaking Bad S1-S5', subjectType: 2 }],
+    ['Breaking Bad'],
+    'tv'
+  );
+  assert.strictEqual(refs.length, 1);
+  assert.strictEqual(refs[0].seasonStart, 1);
+  assert.strictEqual(refs[0].seasonEnd, 5);
+  const onlyMobile = moviebox._test.combinedSubjects(
+    [],
+    [{ subjectId: '21', title: 'Show S2-S3', subjectType: 2 }],
+    ['Show'],
+    'tv'
+  );
+  assert.strictEqual(onlyMobile[0].seasonStart, 2);
+  assert.strictEqual(onlyMobile[0].seasonEnd, 3);
+});
 test('mobileCanonicalUrl sorts query pairs', function () {
   assert.strictEqual(
     moviebox._test.mobileCanonicalUrl('https://api.example.com/p?b=2&a=1'),
@@ -1328,6 +1353,61 @@ test('subtitleTracks reads subtitle media tags', function () {
   assert.strictEqual(subs[0].lang, 'en');
   assert.strictEqual(subs[0].label, 'English');
 });
+test('play4u unseals the encrypted patch payload', function () {
+  const k = {
+    v: 2,
+    s: 'testsalt',
+    c: 'c8e8c2ab4637478370196fc398bf3c909c318bed843b0ad0a37943ba972ce1b1',
+    m: 20,
+    b: 'KrZhMSpyU4Lk/i7sWcGpDnPVLSQfZXT6Juw4ohmOucFH+IJkPmhpWcS2/CZA9SvPGJoLrmZRKm/3g7g7PmrCgI4P++Sm/rO9kk9/PSy6E3cDW34gAe74bfZDFmoe0GgKDffT+PYKMdxP95swON311yaTn7DeQEUqG9djHQLmVyHbiS25rnTNNQsVEAUNWQ==',
+  };
+  const patches = play4u._test.unsealK(k);
+  assert.ok(Array.isArray(patches));
+  assert.strictEqual(patches.length, 2);
+  const html = '<script>window.__PA_PLAY__ = ' + JSON.stringify({ ok: true, streams: [{ m3u8_url: '' }], k: k }) + ';</script>';
+  assert.deepStrictEqual(play4u._test.streamUrls(html), ['https://cdn.example.com/stream.m3u8']);
+  assert.deepStrictEqual(play4u._test.streamUrls('<p>no data</p>'), []);
+});
+test('play4u findNonce checks the proof-of-work hash', function () {
+  assert.strictEqual(
+    play4u._test.findNonce('testsalt', 'c8e8c2ab4637478370196fc398bf3c909c318bed843b0ad0a37943ba972ce1b1', 20),
+    5
+  );
+  assert.strictEqual(
+    play4u._test.findNonce('testsalt', '0000000000000000000000000000000000000000000000000000000000000000', 20),
+    -1
+  );
+  assert.strictEqual(play4u._test.findNonce('testsalt', 'bad', 20), -1);
+});
+
+section('bingr');
+test('bingr masterUrls unescapes and prefers the primary host', function () {
+  const html = '\\"url\\":\\"https:\\/\\/cdn.example.com\\/media\\/demo.m3u8?token=1\\" ' +
+    '\\"alt\\":\\"https:\\/\\/api.rousav.tech\\/p\\/x\\/master.m3u8?token=2\\u0026lang=1\\"';
+  assert.deepStrictEqual(bingr._test.masterUrls(html), [
+    'https://api.rousav.tech/p/x/master.m3u8?token=2&lang=1',
+    'https://cdn.example.com/media/demo.m3u8?token=1',
+  ]);
+  assert.deepStrictEqual(bingr._test.masterUrls(''), []);
+  assert.deepStrictEqual(bingr._test.masterUrls(null), []);
+  assert.deepStrictEqual(bingr._test.masterUrls('<html>no streams</html>'), []);
+});
+test('bingr subtitleTracks reads subtitle media tags', function () {
+  const master = [
+    '#EXTM3U',
+    '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",LANGUAGE="en",NAME="English",URI="audio/en-1/index.m3u8"',
+    '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",LANGUAGE="en",NAME="English",URI="subs/en-1/index.m3u8"',
+  ].join('\n');
+  const subs = bingr._test.subtitleTracks(master, 'https://api.example.com/master.m3u8');
+  assert.strictEqual(subs.length, 1);
+  assert.strictEqual(subs[0].url, 'https://api.example.com/subs/en-1/index.m3u8');
+  assert.strictEqual(subs[0].lang, 'en');
+  assert.strictEqual(subs[0].label, 'English');
+});
+test('bingr watchUrl builds movie and episode pages', function () {
+  assert.strictEqual(bingr._test.watchUrl('movie', 19995, 0, 0), 'https://bingr.st/watch/movie/19995');
+  assert.strictEqual(bingr._test.watchUrl('tv', 1399, 1, 2), 'https://bingr.st/watch/tv/1399/1/2');
+});
 
 section('bikiniflix');
 test('bikiniAsset resolves the asset url and captions', function () {
@@ -1620,6 +1700,71 @@ test('usableFile rejects landing hosts and postGroups keeps graph links', functi
   assert.strictEqual(items.length, 1);
   assert.strictEqual(items[0].links[0].href, 'https://hubcloud.one/video/xyz789');
 });
+test('postGroups recognizes search-recover and direct drive links', function () {
+  const markup =
+    '<h5>Ep01 – 720p [560MB]</h5>' +
+    '<h5><a href="https://hubcloud.ist/drive/search-recover.php?from_ac=abc123&q=R0FHRUQgQkFEIEUwMQ">Recover</a></h5>' +
+    '<h5>Ep02 – 1080p [900MB]</h5>' +
+    '<h5><a href="https://hubcloud.mov/drive/kr6s8rs0zqrfbrz">HubCloud</a></h5>';
+  const groups = moviesdrive._test.postGroups(markup);
+  assert.strictEqual(groups.length, 2);
+  assert.strictEqual(groups[0].recover, true);
+  assert.strictEqual(groups[1].direct, true);
+  assert.strictEqual(groups[1].archive, 'https://hubcloud.mov/drive/kr6s8rs0zqrfbrz');
+});
+test('recoverApiUrl decodes the base64 query and rebuilds the JSON api', function () {
+  const href = 'https://hubcloud.ist/drive/search-recover.php?from_ac=abc123&q=' +
+    Buffer.from('GAME OF THRONES S01 720p').toString('base64');
+  const api = moviesdrive._test.recoverApiUrl(href);
+  const parsed = new URL(api);
+  assert.strictEqual(parsed.pathname, '/drive/search-recover.php');
+  assert.strictEqual(parsed.searchParams.get('api'), 'search');
+  assert.strictEqual(parsed.searchParams.get('q'), 'GAME OF THRONES S01 720p');
+  assert.strictEqual(parsed.searchParams.get('page'), '1');
+  assert.strictEqual(parsed.searchParams.get('from_ac'), 'abc123');
+  assert.strictEqual(moviesdrive._test.recoverApiUrl('https://x/y'), '');
+  assert.strictEqual(moviesdrive._test.recoverApiUrl(''), '');
+});
+test('recoverItems picks hits matching the wanted height and size', async function () {
+  const net = {
+    getJson: async function () {
+      return { hits: [
+        { file_name: 'GOT S01 E01 480p.mkv', size: '300MB', url: 'https://hubcloud.mov/drive/small' },
+        { file_name: 'GOT S01 E02 720p.mkv', size: '560MB', url: 'https://hubcloud.mov/drive/other-ep' },
+        { file_name: 'GOT S01 E01 720p.mkv', size: '560MB', url: 'https://hubcloud.mov/drive/ep1' },
+      ] };
+    },
+  };
+  const group = { heading: 'Ep01 – 720p [560MB]', label: '720p', archive:
+    'https://hubcloud.ist/drive/search-recover.php?from_ac=t&q=' +
+    Buffer.from('GOT S01 720p').toString('base64') };
+  const items = await moviesdrive._test.recoverItems(net, group, 'https://x/', 'tv', 1, 1, Date.now() + 5000);
+  assert.strictEqual(items.length, 1);
+  assert.strictEqual(items[0].height, 720);
+  assert.ok(items[0].links.some(function (l) { return l.href === 'https://hubcloud.mov/drive/ep1'; }));
+  assert.ok(!items[0].links.some(function (l) { return l.href === 'https://hubcloud.mov/drive/small'; }));
+});
+test('directItems filters sub-720 and mismatched episodes', function () {
+  const movie = moviesdrive._test.directItems(
+    { heading: 'Avatar 720p [1GB]', label: '1GB', archive: 'https://hubcloud.mov/drive/abc' },
+    'movie', 0, 0
+  );
+  assert.strictEqual(movie.length, 1);
+  assert.strictEqual(movie[0].height, 720);
+  assert.strictEqual(movie[0].links[0].href, 'https://hubcloud.mov/drive/abc');
+  assert.strictEqual(moviesdrive._test.directItems(
+    { heading: 'Avatar 480p [500MB]', label: '500MB', archive: 'https://hubcloud.mov/drive/abc' },
+    'movie', 0, 0
+  ).length, 0);
+  assert.strictEqual(moviesdrive._test.directItems(
+    { heading: 'Ep02 – 720p [560MB]', label: '560MB', archive: 'https://hubcloud.mov/drive/abc' },
+    'tv', 1, 1
+  ).length, 0);
+  assert.strictEqual(moviesdrive._test.directItems(
+    { heading: 'Ep01 – 720p [560MB]', label: '560MB', archive: 'https://hubcloud.mov/drive/abc' },
+    'tv', 1, 1
+  ).length, 1);
+});
 
 section('allanime');
 test('pickShow matches titles and aliases only above threshold', function () {
@@ -1792,6 +1937,13 @@ test('parseAnimeCards keeps series and movie cards only', function () {
   assert.strictEqual(out[0].movie, false);
   assert.strictEqual(out[1].movie, true);
 });
+test('search queries fall back to the short title', function () {
+  assert.deepStrictEqual(
+    animeworld._test.searchQueries(['Demon Slayer: Kimetsu no Yaiba']),
+    ['Demon Slayer: Kimetsu no Yaiba', 'Demon Slayer']
+  );
+  assert.deepStrictEqual(animeworld._test.searchQueries(['Your Name', '君の名は。']), ['Your Name', '君の名は。']);
+});
 test('pickAnimeCard matches the requested media type and rejects weak titles', function () {
   const cards = [
     { url: 'a', title: 'Frieren: Beyond Journey\'s End (2023)', movie: false },
@@ -1959,7 +2111,7 @@ test('registry contract', function () {
   const ids = {};
   assert.deepStrictEqual(
     providers.PROVIDERS.map(function (provider) { return provider.id; }),
-    ['hdhub', 'vidrift', 'moviebox', 'hub4k', 'netmirror', 'vegamovies', 'vidlink', 'moviesdrive', 'allanime', 'hianime', 'animeworld', 'vidrock', 'toonix', 'play4u', 'bikiniflix', 'lemovie', 'punkflix', 'bollyflix']
+    ['hdhub', 'vidrift', 'moviebox', 'hub4k', 'netmirror', 'vegamovies', 'vidlink', 'moviesdrive', 'allanime', 'hianime', 'animeworld', 'vidrock', 'toonix', 'play4u', 'bingr', 'bikiniflix', 'lemovie', 'punkflix', 'bollyflix']
   );
   providers.PROVIDERS.forEach(function (provider) {
     assert.ok(provider.id, 'missing id');
@@ -2455,6 +2607,21 @@ test('toonix server keys map to their display labels', function () {
   assert.strictEqual(toonix._test.labelOfKey('ra'), 'Server 1');
   assert.strictEqual(toonix._test.labelOfKey('ad-hx'), 'Server 2');
   assert.strictEqual(toonix._test.labelOfKey('other'), '');
+});
+test('toonix search queries fall back to the short title', function () {
+  const toonix = require('../src/indstream/providers/toonix');
+  assert.deepStrictEqual(
+    toonix._test.searchQueries(['Demon Slayer: Kimetsu no Yaiba']),
+    ['Demon Slayer: Kimetsu no Yaiba', 'Demon Slayer']
+  );
+  assert.deepStrictEqual(toonix._test.searchQueries(['Your Name', 'Your Name']), ['Your Name']);
+  const cards = [
+    { url: 'm', title: 'Demon Slayer Infinity Castle', movie: true },
+    { url: 's', title: 'Demon Slayer: Kimetsu no Yaiba', movie: false },
+  ];
+  assert.strictEqual(toonix._test.pickCard(cards, 'Demon Slayer', false).url, 's');
+  assert.strictEqual(toonix._test.pickCard(cards, 'Demon Slayer Infinity Castle', true).url, 'm');
+  assert.strictEqual(toonix._test.pickCard(cards, 'Unrelated Show', false), null);
 });
 test('style default stays in sync across server and UI', function () {
   const root = path.join(__dirname, '..');

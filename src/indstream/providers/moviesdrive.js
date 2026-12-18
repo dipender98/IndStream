@@ -15,6 +15,8 @@ const SEEDS = [
 const HEAL_TTL_MS = 60 * 60 * 1000;
 const FLOOR = 720;
 const ARCHIVE_RE = /\/archive\/\d+/i;
+const RECOVER_RE = /\/drive\/search-recover\.php\?/i;
+const DIRECT_DRIVE_RE = /^https?:\/\/[^/]*hubcloud\.[a-z.]+\/drive\/(?!search-recover\.php)[A-Za-z0-9_-]+\/?$/i;
 const GRAPH_RE = /workers\.dev/i;
 const HUB_RE = /hubcloud\.[a-z]/i;
 const SEASON_RE = /\bseason\s*0*(\d{1,2})(?:\s*[-–]\s*0*(\d{1,2}))?/i;
@@ -95,6 +97,8 @@ module.exports = {
             label: group.label,
             archive: group.archive,
             graph: !!group.graph,
+            recover: !!group.recover,
+            direct: !!group.direct,
             height: height,
             season: seasonInHeading(group.heading, season),
           };
@@ -102,22 +106,33 @@ module.exports = {
         .filter(function (group) { return group.height >= FLOOR; })
         .filter(function (group) { return type !== 'tv' || group.season !== false; })
         .sort(function (a, b) { return b.height - a.height; })
-        .slice(0, 3);
+        .slice(0, 8);
       if (!groups.length) continue;
 
-      const pages = await Promise.all(groups.map(function (group) {
-        return net.getText(group.archive, {
+      const pages = await Promise.all(groups.map(async function (group) {
+        if (group.recover) {
+          const items = await recoverItems(net, group, card.url, type, season, episode, deadline);
+          return { group: group, items: items };
+        }
+        if (group.direct) {
+          return { group: group, items: directItems(group, type, season, episode) };
+        }
+        const text = await net.getText(group.archive, {
           timeoutMs: 8000,
           deadline: deadline,
           headers: { Referer: card.url, 'User-Agent': http.DEFAULT_UA },
-        }).then(function (text) { return { group: group, text: text }; });
+        });
+        return { group: group, text: text };
       }));
 
       const flat = [];
       pages.forEach(function (page) {
-        if (!page.text) return;
-        let items = archiveItems(page.text, type, season, episode);
-        if (!items.length && page.group.graph) items = graphItems(page.text, page.group, type, season, episode);
+        let items = page.items;
+        if (!items) {
+          if (!page.text) return;
+          items = archiveItems(page.text, type, season, episode);
+          if (!items.length && page.group.graph) items = graphItems(page.text, page.group, type, season, episode);
+        }
         items.forEach(function (item) {
           flat.push({ item: item, group: page.group });
         });
@@ -181,7 +196,10 @@ function searchCards(text) {
     if (inner.indexOf('poster-card') < 0) continue;
     const href = (match[1].match(/href\s*=\s*"([^"]+)"/i) || [])[1];
     const titleMatch = inner.match(/class="[^"]*poster-title[^"]*"[^>]*>([\s\S]*?)<\/p>/i);
-    const label = util.stripTags(titleMatch ? titleMatch[1] : '');
+    const label = util.stripTags(titleMatch ? titleMatch[1] : '')
+      .replace(/^\s*download\s+/i, '')
+      .replace(/^\s*\[(?:\+?18\+?|18)\]\s*/i, '')
+      .trim();
     if (!href || !label || seen[href]) continue;
     seen[href] = true;
     out.push({ url: util.decodeEntities(href), title: label, year: String(util.yearFromText(label) || '') });
@@ -220,6 +238,10 @@ function seasonInHeading(text, season) {
 function postGroups(text) {
   return groupTokens(text)
     .map(function (group) {
+      const recover = group.anchors.find(function (item) { return RECOVER_RE.test(item.href); });
+      if (recover) return { heading: group.heading, label: recover.text, archive: recover.href, graph: false, recover: true };
+      const direct = group.anchors.find(function (item) { return DIRECT_DRIVE_RE.test(item.href); });
+      if (direct) return { heading: group.heading, label: direct.text, archive: direct.href, graph: false, direct: true };
       const anchor = group.anchors.find(function (item) { return ARCHIVE_RE.test(item.href); });
       if (anchor) return { heading: group.heading, label: anchor.text, archive: anchor.href, graph: false };
       const graph = group.anchors.find(function (item) { return GRAPH_RE.test(item.href); });
@@ -227,6 +249,101 @@ function postGroups(text) {
       return null;
     })
     .filter(Boolean);
+}
+
+function directItems(group, type, season, episode) {
+  const height = util.parseHeight(group.heading) || util.parseHeight(group.label);
+  if (type === 'tv') {
+    if (!util.episodeMatches(group.heading + ' ' + group.label, season, episode)) return [];
+    if (util.isKnownBelowFloor(height, FLOOR)) return [];
+  } else if (util.isKnownBelowFloor(height, FLOOR)) {
+    return [];
+  }
+  return [{
+    heading: group.heading,
+    height: height,
+    size: util.normalizeSizeToken(group.label) || util.normalizeSizeToken(group.heading),
+    links: [{ href: group.archive, text: group.label || '' }],
+  }];
+}
+
+function recoverApiUrl(href) {
+  let parsed;
+  try {
+    parsed = new URL(String(href || ''));
+  } catch (error) {
+    return '';
+  }
+  const fromAc = parsed.searchParams.get('from_ac') || '';
+  const encodedQ = parsed.searchParams.get('q') || '';
+  if (!fromAc || !encodedQ) return '';
+  let query = encodedQ;
+  if (/^[A-Za-z0-9+/_=-]+$/.test(encodedQ)) {
+    try {
+      const decoded = Buffer.from(encodedQ.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');
+      if (decoded) query = decoded;
+    } catch (error) { /* keep raw */ }
+  }
+  return parsed.origin + parsed.pathname + '?api=search&q=' + encodeURIComponent(query) +
+    '&page=1&from_ac=' + encodeURIComponent(fromAc);
+}
+
+async function recoverItems(net, group, referer, type, season, episode, deadline) {
+  const height = util.parseHeight(group.label) || util.parseHeight(group.heading);
+  if (util.isKnownBelowFloor(height, FLOOR)) return [];
+  if (type === 'tv' && /\b(?:S\d{1,2}[\s._-]*E|Ep?|Episode)\d/i.test(group.heading + ' ' + group.label) &&
+      !util.episodeMatches(group.heading + ' ' + group.label, season, episode)) return [];
+  const apiUrl = recoverApiUrl(group.archive);
+  if (!apiUrl) return [];
+  const json = await net.getJson(apiUrl, {
+    timeoutMs: Math.min(4000, Math.max(500, deadline - Date.now())),
+    deadline: deadline,
+    headers: { Accept: 'application/json', Referer: referer, 'User-Agent': http.DEFAULT_UA },
+  });
+  const hits = json && Array.isArray(json.hits) ? json.hits : [];
+  const wantedSize = util.normalizeSizeToken(group.label);
+  const wantedBytes = util.parseSizeBytes(wantedSize);
+  let links = [];
+  const seen = {};
+  hits.forEach(function (hit) {
+    const url = String((hit && hit.url) || '');
+    const name = String((hit && hit.file_name) || '');
+    if (!/^https?:\/\//i.test(url) || seen[url]) return;
+    if (ARCHIVE_FILE_RE.test(url) || ARCHIVE_FILE_RE.test(name)) return;
+    if (type === 'tv' && /\b(?:S\d{1,2}[\s._-]*E|Ep?|Episode)\d/i.test(name) &&
+        !util.episodeMatches(name, season, episode)) return;
+    seen[url] = true;
+    const hitHeight = util.parseHeight(name);
+    links.push({
+      href: url,
+      text: name,
+      height: hitHeight,
+      size: util.normalizeSizeToken(hit.size),
+      bytes: util.parseSizeBytes(hit.size),
+    });
+  });
+  if (!links.length) return [];
+  if (height > 0) {
+    const sameHeight = links.filter(function (item) { return item.height === height; });
+    if (sameHeight.length) links = sameHeight;
+  }
+  links.sort(function (a, b) {
+    if (wantedBytes > 0) {
+      const da = a.bytes > 0 ? Math.abs(a.bytes - wantedBytes) : Number.MAX_SAFE_INTEGER;
+      const db = b.bytes > 0 ? Math.abs(b.bytes - wantedBytes) : Number.MAX_SAFE_INTEGER;
+      if (da !== db) return da - db;
+    }
+    if (a.size === wantedSize && b.size !== wantedSize) return -1;
+    if (b.size === wantedSize && a.size !== wantedSize) return 1;
+    return 0;
+  });
+  const best = links[0];
+  return [{
+    heading: group.heading,
+    height: height || best.height || 0,
+    size: best.size || wantedSize || util.normalizeSizeToken(group.heading),
+    links: links.map(function (item) { return { href: item.href, text: item.text }; }),
+  }];
 }
 
 function graphItems(text, group, type, season, episode) {
@@ -383,5 +500,8 @@ module.exports._test = {
   archiveItems: archiveItems,
   groupTokens: groupTokens,
   graphItems: graphItems,
+  directItems: directItems,
+  recoverApiUrl: recoverApiUrl,
+  recoverItems: recoverItems,
   usableFile: usableFile,
 };

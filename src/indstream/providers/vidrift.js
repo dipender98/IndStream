@@ -48,7 +48,13 @@ module.exports = {
     const html = await fetchText(BASE + pagePath, {
       timeoutMs: bounded(),
       deadline: deadline,
-      headers: { Accept: '*/*', Referer: BASE + '/' },
+      headers: {
+        Accept: '*/*',
+        Referer: BASE + '/',
+        'Sec-Fetch-Dest': 'iframe',
+        'Sec-Fetch-Mode': 'navigate',
+        'Sec-Fetch-Site': 'cross-site',
+      },
     }).catch(function () { return ''; });
     const meta = metaFromHtml(html);
     if (!meta) {

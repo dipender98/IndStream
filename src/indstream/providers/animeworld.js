@@ -59,8 +59,20 @@ module.exports = {
     };
 
     const movie = ctx.type === 'movie';
-    const searchHtml = await net.getText(searchUrl(String(titles[0])), opts(5000));
-    const card = pickAnimeCard(parseAnimeCards(searchHtml), titles, meta && meta.year, movie);
+    let card = null;
+    const queries = searchQueries(titles);
+    for (let qi = 0; qi < queries.length && !card; qi += 1) {
+      if (!alive()) break;
+      const query = queries[qi];
+      let searchHtml = '';
+      try {
+        searchHtml = await net.getText(searchUrl(query), opts(5000));
+      } catch (error) {
+        searchHtml = '';
+      }
+      const wanted = titles.indexOf(query) >= 0 ? titles : titles.concat(query);
+      card = pickAnimeCard(parseAnimeCards(searchHtml), wanted, meta && meta.year, movie);
+    }
     if (!card || !alive()) return [];
 
     const seriesHtml = await net.getText(card.url, opts(5000));
@@ -113,6 +125,20 @@ module.exports = {
 
 function searchUrl(title) {
   return CATALOG + '/?s=' + encodeURIComponent(String(title || ''));
+}
+
+function simpleTitle(value) {
+  return String(value || '').split(/\s*[:–—-]\s*/)[0].trim();
+}
+
+function searchQueries(titles) {
+  const out = [];
+  (Array.isArray(titles) ? titles : [titles]).forEach(function (title) {
+    [title, simpleTitle(title)].forEach(function (value) {
+      if (value && value.length >= 2 && out.indexOf(value) < 0) out.push(value);
+    });
+  });
+  return out;
 }
 
 function seasonUrl(postId, season) {
@@ -345,6 +371,7 @@ async function playerStream(net, playerId, options) {
 
 module.exports._test = {
   searchUrl: searchUrl,
+  searchQueries: searchQueries,
   seasonUrl: seasonUrl,
   playerUrl: playerUrl,
   parseAnimeCards: parseAnimeCards,

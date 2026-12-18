@@ -43,14 +43,17 @@ module.exports = {
     const alive = function () { return !deadline || Date.now() < deadline; };
 
     let hit = null;
-    const searched = await http.parallelMap(titles, 2, function (title) {
-      if (!alive()) return null;
-      return net.getText(BASE + '/search?q=' + encodeURIComponent(title), opts).then(function (searchHtml) {
-        return pickCard(parseSearch(searchHtml), title, movie);
-      }, function () { return null; });
-    });
-    for (let ti = 0; ti < searched.length; ti += 1) {
-      if (searched[ti]) { hit = searched[ti]; break; }
+    const queries = searchQueries(titles);
+    for (let qi = 0; qi < queries.length && !hit; qi += 1) {
+      if (!alive()) break;
+      const query = queries[qi];
+      let searchHtml = '';
+      try {
+        searchHtml = await net.getText(BASE + '/search?q=' + encodeURIComponent(query), opts);
+      } catch (error) {
+        searchHtml = '';
+      }
+      hit = pickCard(parseSearch(searchHtml), query, movie);
     }
     if (!hit || !alive()) return [];
 
@@ -67,6 +70,7 @@ module.exports = {
   _test: {
     parseSearch: parseSearch,
     pickCard: pickCard,
+    searchQueries: searchQueries,
     extractServers: extractServers,
     labelOfKey: labelOfKey,
   },
@@ -117,16 +121,31 @@ function scoreTitle(wanted, candidate) {
 }
 
 function pickCard(cards, title, movie) {
+  const list = Array.isArray(cards) ? cards.filter(function (card) {
+    return card && card.movie === !!movie;
+  }) : [];
   let best = null;
   let bestScore = -1;
-  for (let i = 0; i < cards.length; i += 1) {
-    const card = cards[i];
-    let score = scoreTitle(title, card.title);
-    if (card.movie === movie) score += 0.05;
+  for (let i = 0; i < list.length; i += 1) {
+    const card = list[i];
+    const score = scoreTitle(title, card.title);
     if (score > bestScore) { bestScore = score; best = card; }
   }
-  const min = 0.55;
-  return bestScore >= min ? best : null;
+  return bestScore >= 0.55 ? best : null;
+}
+
+function simpleTitle(value) {
+  return String(value || '').split(/\s*[:–—-]\s*/)[0].trim();
+}
+
+function searchQueries(titles) {
+  const out = [];
+  (Array.isArray(titles) ? titles : [titles]).forEach(function (title) {
+    [title, simpleTitle(title)].forEach(function (value) {
+      if (value && value.length >= 2 && out.indexOf(value) < 0) out.push(value);
+    });
+  });
+  return out;
 }
 
 function jsonArrayAfter(text, start) {

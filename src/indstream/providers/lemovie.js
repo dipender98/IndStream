@@ -10,6 +10,12 @@ const FLOOR = 720;
 const STREAM_URL_VAR_RE = /\bstreamUrl\s*=\s*"([^"]+)"/;
 const PLAYLIST_PATH_RE = /"(\/playlist-linode\/[^"]+)"/;
 
+function playlistUrl(type, id, season, episode) {
+  const root = EMBED_BASE + '/playlist-linode/';
+  if (type === 'tv') return root + 'tv/' + id + '/' + season + '/' + episode + '/master.m3u8';
+  return root + 'movie/' + id + '/master.m3u8';
+}
+
 function streamUrlFromHtml(html) {
   const text = String(html || '');
   const match = text.match(STREAM_URL_VAR_RE) || text.match(PLAYLIST_PATH_RE);
@@ -73,33 +79,47 @@ module.exports = {
     const page = type === 'tv'
       ? EMBED_BASE + '/embed/tv/' + id + '/' + season + '/' + episode
       : EMBED_BASE + '/embed/movie/' + id;
-    const pageMs = budgetMs(deadline, 6000);
-    if (pageMs <= 0) return [];
-    let html = '';
-    try {
-      html = await net.getText(page, {
-        timeoutMs: pageMs,
-        deadline: deadline,
-        headers: { Referer: ORIGIN + '/', 'User-Agent': http.DEFAULT_UA },
-      });
-    } catch (error) {
-      return [];
-    }
-    const rawUrl = streamUrlFromHtml(html);
-    if (!rawUrl) return [];
-    const masterUrl = util.resolveUrl(page, rawUrl);
-
-    const masterMs = budgetMs(deadline, 4000);
-    if (masterMs <= 0) return [];
+    let masterUrl = playlistUrl(type, id, season, episode);
     let master = '';
-    try {
-      master = await net.getText(masterUrl, {
-        timeoutMs: masterMs,
-        deadline: deadline,
-        headers: { Referer: page, 'User-Agent': http.DEFAULT_UA },
-      });
-    } catch (error) {
-      return [];
+    const directMs = budgetMs(deadline, 2500);
+    if (directMs > 0) {
+      try {
+        master = await net.getText(masterUrl, {
+          timeoutMs: directMs,
+          deadline: deadline,
+          headers: { Referer: page, 'User-Agent': http.DEFAULT_UA },
+        });
+      } catch (error) {
+        master = '';
+      }
+    }
+    if (!master || String(master).trimStart().indexOf('#EXTM3U') !== 0) {
+      const pageMs = budgetMs(deadline, 6000);
+      if (pageMs <= 0) return [];
+      let html = '';
+      try {
+        html = await net.getText(page, {
+          timeoutMs: pageMs,
+          deadline: deadline,
+          headers: { Referer: ORIGIN + '/', 'User-Agent': http.DEFAULT_UA },
+        });
+      } catch (error) {
+        return [];
+      }
+      const rawUrl = streamUrlFromHtml(html);
+      if (!rawUrl) return [];
+      masterUrl = util.resolveUrl(page, rawUrl);
+      const masterMs = budgetMs(deadline, 4000);
+      if (masterMs <= 0) return [];
+      try {
+        master = await net.getText(masterUrl, {
+          timeoutMs: masterMs,
+          deadline: deadline,
+          headers: { Referer: page, 'User-Agent': http.DEFAULT_UA },
+        });
+      } catch (error) {
+        return [];
+      }
     }
     if (!master || String(master).trimStart().indexOf('#EXTM3U') !== 0) return [];
     const parsed = util.parseHlsMaster(master);
@@ -123,6 +143,7 @@ module.exports = {
 
   _test: {
     streamUrlFromHtml: streamUrlFromHtml,
+    playlistUrl: playlistUrl,
     subtitleTracks: subtitleTracks,
   },
 };

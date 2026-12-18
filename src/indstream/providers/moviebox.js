@@ -642,6 +642,13 @@ function combinedSubjects(webItems, mobileItems, titles, type) {
     prev.mobile = prev.mobile || !web;
     if (!prev.ref.detailPath && ref.detailPath) prev.ref.detailPath = ref.detailPath;
     if (!prev.ref.language && ref.language) prev.ref.language = ref.language;
+    if (!prev.ref.seasonStart && ref.seasonStart) {
+      prev.ref.seasonStart = ref.seasonStart;
+      prev.ref.seasonEnd = ref.seasonEnd;
+    } else if (ref.seasonStart) {
+      prev.ref.seasonStart = Math.min(prev.ref.seasonStart, ref.seasonStart);
+      prev.ref.seasonEnd = Math.max(prev.ref.seasonEnd || prev.ref.seasonStart, ref.seasonEnd || ref.seasonStart);
+    }
   }
   matchSubjects(webItems, titles, type).forEach(function (ref) { add(ref, true); });
   matchSubjects(mobileItems, titles, type).forEach(function (ref) { add(ref, false); });

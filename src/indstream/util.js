@@ -457,9 +457,14 @@ function episodeMatches(text, season, episode) {
   if (exact.test(source)) return true;
   const cross = new RegExp('\\b' + season + '\\s*x\\s*' + ep + '\\b', 'i');
   if (cross.test(source)) return true;
-  const taggedSeason = /\bS\d{1,2}\b|\bSeason\s*\d/i.test(source);
-  if (taggedSeason) return false;
-  return new RegExp('\\b(?:EP?|EPISODE)[\\s._-]*' + ep + '\\b', 'i').test(source);
+  const seasonMatch = source.match(/\b(?:S0?(\d{1,2})|Season\s*0?(\d{1,2}))\b/i);
+  const episodeMatch = source.match(new RegExp('\\b(?:Episode|EP|E)[\\s._-]*(' + ep + ')\\b', 'i'));
+  if (seasonMatch) {
+    const declared = Number(seasonMatch[1] || seasonMatch[2]);
+    if (declared !== Number(season)) return false;
+    return !!episodeMatch && Number(episodeMatch[1] || 0) === Number(episode);
+  }
+  return !!episodeMatch;
 }
 
 function seasonPackMatches(text, season) {

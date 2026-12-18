@@ -13,6 +13,7 @@ const PROVIDERS = [
   { id: 'animeworld', name: 'AnimeWorld', mark: 'AW', tags: ['1080p', 'Anime', 'Multi-Audio', 'Stream'] },
   { id: 'toonix', name: 'Toonix', mark: 'TX', tags: ['1080p', 'Anime', 'Multi-Audio', 'Stream', 'Fast'] },
   { id: 'play4u', name: 'Play4u', mark: 'P4', tags: ['1080p', 'Multi-Audio', 'Stream', 'Fast'] },
+  { id: 'bingr', name: 'Bingr', mark: 'BG', tags: ['1080p', 'Multi-Audio', 'Stream', 'Fast'] },
   { id: 'bikiniflix', name: 'BikiniFlix', mark: 'BF', tags: ['4K', '1080p', 'Stream', 'Fast'] },
   { id: 'lemovie', name: 'LEMovie', mark: 'LE', tags: ['1080p', 'Multi-Audio', 'Stream', 'Fast'] },
   { id: 'punkflix', name: 'Punkflix', mark: 'PF', tags: ['4K', '1080p', 'Multi-Audio', 'Stream', 'Very Fast'] },
