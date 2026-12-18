@@ -6,7 +6,7 @@ const tmdb = require('../tmdb');
 
 const ORIGIN = 'https://api.insertunit.ws';
 const FLOOR = 720;
-const MAX_MASTERS = 6;
+const MAX_MASTERS = 4;
 const M3U8_RE = /https?:\/\/[^\s"'<>\\]+\.m3u8[^\s"'<>\\]*/gi;
 
 function embedUrl(type, imdbId, season, episode) {
