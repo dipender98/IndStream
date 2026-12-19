@@ -2451,6 +2451,36 @@ test('racer waits out a slow provider even with a large fast haul', async functi
   assert.ok(out.some(function (s) { return s.provider === 'SLOWTAG'; }), 'slow-tagged provider was stranded by a large fast haul');
   assert.ok(Date.now() - startedAt >= 2000, 'race finished before the slow provider settled');
 });
+test('racer finishes after slow grace when fast streams are already enough', async function () {
+  const providers = [];
+  for (let i = 0; i < 6; i += 1) {
+    providers.push({
+      id: 'f' + i, name: 'F' + i, raceTimeoutMs: 8000,
+      resolve: async function () {
+        return [
+          { url: 'https://example.com/f' + i + 'a.m3u8' },
+          { url: 'https://example.com/f' + i + 'b.m3u8' },
+        ];
+      },
+    });
+  }
+  providers.push({
+    id: 'slowtag', name: 'SLOWTAG', speed: 'slow', raceTimeoutMs: 8000,
+    resolve: function () {
+      return new Promise(function (resolve) {
+        setTimeout(function () { resolve([{ url: 'https://example.com/slow.m3u8' }]); }, 6500);
+      });
+    },
+  });
+  const startedAt = Date.now();
+  const out = await racer.race(providers, { settings: {}, log: function () {} }, function (raw, provider) {
+    return { url: raw.url, provider: provider.name };
+  });
+  const elapsed = Date.now() - startedAt;
+  assert.strictEqual(out.length, 12);
+  assert.ok(!out.some(function (s) { return s.provider === 'SLOWTAG'; }), 'slow provider should be cut after grace');
+  assert.ok(elapsed >= 3900 && elapsed < 5600, 'race took ' + elapsed + 'ms');
+});
 test('racer status probes still wait for every provider', async function () {
   const reported = [];
   const providers = [

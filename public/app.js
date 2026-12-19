@@ -52,7 +52,7 @@ const LANGS = ['Multi', 'Original'].concat(
 );
 
 const QUALITY_KEYS = ['2160', '1440', '1080', '720', 'auto', 'unknown'];
-const RECOMMENDED_IDS = ['hdhub', 'vidrift', 'vegamovies', 'vidrock', 'animeworld', 'toonix', 'bikiniflix', 'lemovie', 'play4u', 'vidlink', 'punkflix'];
+const RECOMMENDED_IDS = ['hdhub', 'vidrift', 'vegamovies', 'vidrock', 'animeworld', 'toonix', 'bikiniflix', 'lemovie', 'play4u', 'vidlink', 'punkflix', 'moviebox', 'bingr'];
 const QUALITIES = [
   { id: '2160', name: '4K/2160p', mark: '4K', meta: '2160p and above' },
   { id: '1440', name: '2K/1440p', mark: '2K', meta: '1440p' },
@@ -172,6 +172,7 @@ const LS_PROVIDER_MIGRATE = 'indstream.providerDefaults.v8';
 const LS_STYLE_MIGRATE = 'indstream.styleDefault.v1';
 const LEGACY_DEFAULT_PROVIDERS = ['hdhub', 'vidrift', 'moviebox', 'hub4k'];
 const PREVIOUS_DEFAULT_PROVIDERS = ['hdhub', 'vidrift', 'netmirror', 'vegamovies', 'allanime', 'hianime', 'animeworld'];
+const PREVIOUS_DEFAULT_PROVIDERS_V11 = ['hdhub', 'vidrift', 'vegamovies', 'vidrock', 'animeworld', 'toonix', 'bikiniflix', 'lemovie', 'play4u', 'vidlink', 'punkflix'];
 const ALL_DEFAULT_PROVIDERS = PROVIDERS.map(function (p) { return p.id; });
 const LS_WELCOME = 'indstream.welcome.dismissed';
 const LS_PROFILES = 'indstream.profiles.v1';
@@ -196,7 +197,7 @@ function sanitizeCfg(raw) {
     const matches = function (set) {
       return merged.p.length === set.length && set.every(function (id) { return merged.p.indexOf(id) >= 0; });
     };
-    if (matches(LEGACY_DEFAULT_PROVIDERS) || matches(PREVIOUS_DEFAULT_PROVIDERS) || matches(ALL_DEFAULT_PROVIDERS)) {
+    if (matches(LEGACY_DEFAULT_PROVIDERS) || matches(PREVIOUS_DEFAULT_PROVIDERS) || matches(PREVIOUS_DEFAULT_PROVIDERS_V11) || matches(ALL_DEFAULT_PROVIDERS)) {
       merged.p = RECOMMENDED_IDS.slice();
     }
     safeSet(LS_PROVIDER_MIGRATE, '1');

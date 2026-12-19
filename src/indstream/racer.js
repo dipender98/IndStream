@@ -37,8 +37,8 @@ function race(providers, context, normalize) {
     // Stop waiting on stragglers once enough streams have landed and the
     // productive providers have gone quiet, or when only two providers are
     // still out and a usable list already exists; status probes need every settle.
-    // A pending slow-tagged provider is waited out to its cap so a slow source
-    // is not stranded by fast ones.
+    // A pending slow-tagged provider gets a fair window, then a strong result
+    // can finish the race instead of waiting the full cap.
     const earlyFinish = !context.onProviderResult;
     const settledFlags = providers.map(function () { return false; });
     const earlyTimer = earlyFinish ? setInterval(function () {
@@ -46,10 +46,11 @@ function race(providers, context, normalize) {
       const now = Date.now();
       const elapsed = now - startedAtAll;
       const slowPending = providers.some(function (p, idx) { return p.speed === 'slow' && !settledFlags[idx]; });
-      if (!slowPending && collected.length >= 10 && elapsed >= 1200 && now - lastProductiveAt >= 600) return finish();
-      if (!slowPending && collected.length >= 6 && elapsed >= 1000 && settled >= total - 2) return finish();
-      if (!slowPending && collected.length >= 5 && elapsed >= 1500 && settled >= total - 1) return finish();
-      if (!slowPending && collected.length >= 20 && elapsed >= 2000 && now - lastProductiveAt >= 400) return finish();
+      const slowOk = !slowPending || elapsed >= 4500;
+      if (slowOk && collected.length >= 10 && elapsed >= 1200 && now - lastProductiveAt >= 600) return finish();
+      if (slowOk && collected.length >= 6 && elapsed >= 1000 && settled >= total - 2) return finish();
+      if (slowOk && collected.length >= 5 && elapsed >= 1500 && settled >= total - 1) return finish();
+      if (slowOk && collected.length >= 20 && elapsed >= 2000 && now - lastProductiveAt >= 400) return finish();
     }, 100) : null;
     if (earlyTimer && typeof earlyTimer.unref === 'function') earlyTimer.unref();
 
