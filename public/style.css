@@ -114,7 +114,7 @@ a { color: var(--muted); }
 .skip-link:focus { top: 12px; }
 
 .sidebar-backdrop { position: fixed; inset: 0; z-index: 35; background: rgba(3, 3, 5, .72); display: none; }
-@media (max-width: 900px) { .sidebar-backdrop:not([hidden]) { display: block; } }
+@media (max-width: 900px) { .sidebar-backdrop:not([hidden]) { display: block; animation: backdrop-in .2s var(--ease) both; } }
 
 /* =========================================================
    SIDEBAR
@@ -170,7 +170,9 @@ a { color: var(--muted); }
   box-sizing: border-box; flex: none;
   width: 16px; height: 16px;
   color: inherit;
+  transition: transform var(--t-fast);
 }
+.nav-item:hover .nav-icon { transform: translateX(1px); }
 .nav-item:hover { background: var(--state-hover); color: var(--ink); }
 .nav-item.active {
   background: var(--raised);
@@ -191,6 +193,7 @@ a { color: var(--muted); }
 
 .sign-out { margin-top: auto; border-color: var(--line); color: var(--muted); }
 .sign-out:hover { background: rgba(240, 122, 114, .08); border-color: rgba(240, 122, 114, .28); color: var(--danger); }
+@keyframes nav-in { from { opacity: 0; transform: translateX(-6px); } to { opacity: 1; transform: none; } }
 
 .account-block {
   display: flex; align-items: center; gap: 10px;
@@ -1028,9 +1031,23 @@ kbd {
     width: min(292px, calc(100vw - 56px));
     padding: 12px;
     align-items: stretch;
+    opacity: 0;
     transform: translateX(calc(-100% - 20px));
+    transition: transform 300ms var(--ease), opacity 200ms var(--ease);
   }
-  .sidebar.open { transform: translateX(0); }
+  .sidebar.open { transform: translateX(0); opacity: 1; }
+  .sidebar.open .brand-block,
+  .sidebar.open .nav > *,
+  .sidebar.open .account-block,
+  .sidebar.open .sign-out { animation: nav-in .3s var(--ease) both; }
+  .sidebar.open .nav > :nth-child(2) { animation-delay: 15ms; }
+  .sidebar.open .nav > :nth-child(3) { animation-delay: 30ms; }
+  .sidebar.open .nav > :nth-child(4) { animation-delay: 45ms; }
+  .sidebar.open .nav > :nth-child(5) { animation-delay: 60ms; }
+  .sidebar.open .nav > :nth-child(6) { animation-delay: 75ms; }
+  .sidebar.open .nav > :nth-child(7) { animation-delay: 90ms; }
+  .sidebar.open .nav > :nth-child(8) { animation-delay: 105ms; }
+  .sidebar.open .nav > :nth-child(9) { animation-delay: 120ms; }
   .brand-text, .nav-label, .nav-text, .nav-badge, .account-meta { display: block; }
   .brand-block { justify-content: flex-start; padding: 4px 4px 12px; }
   .nav-item { justify-content: flex-start; width: 100%; min-height: 38px; padding: 0 10px; }

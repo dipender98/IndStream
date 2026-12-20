@@ -7,6 +7,8 @@ const tmdb = require('../tmdb');
 const API_HOST = 'https://stream.hls.lol';
 const REFERER = 'https://atlantic.bz/';
 const FLOOR = 720;
+// This API rejects the shared default User-Agent.
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36';
 
 function trackUrl(type, tmdbId, season, episode) {
   let base = API_HOST + '/mbox?tmdbId=' + encodeURIComponent(String(tmdbId || '')) + '&type=' + type;
@@ -59,7 +61,7 @@ module.exports = {
         timeoutMs: pageMs,
         deadline: deadline,
         headers: {
-          'User-Agent': http.DEFAULT_UA,
+          'User-Agent': UA,
           Accept: 'application/json, text/plain, */*',
           'Accept-Language': 'en-US,en;q=0.9',
           Referer: REFERER,
@@ -93,7 +95,7 @@ module.exports = {
         size: '',
         title: (module.exports.name + ' ' + util.qualityLabel(height)).trim(),
         headers: {
-          'User-Agent': http.DEFAULT_UA,
+          'User-Agent': UA,
           Referer: REFERER,
           Origin: 'https://atlantic.bz',
         },
