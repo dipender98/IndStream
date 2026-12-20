@@ -50,8 +50,6 @@ module.exports = {
 
     const deadline = ctx.deadline || Date.now() + (ctx.timeoutMs || 10000);
     // The upstream edge sometimes serves an intercept page to unlucky callers;
-    // retry each endpoint independently on fresh requests within the deadline.
-    // A failed variants lookup must not silently drop dub languages.
     const variantsPromise = fetchJsonRetry(net, BASE + variantsPath, reqHeaders, deadline, 2500, 4,
       function (root) { return Array.isArray(root.variants); });
 

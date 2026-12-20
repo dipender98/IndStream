@@ -65,8 +65,7 @@ const BRACKET_REMOVE_RE = /\s*[\(\[][^)\]]*[\)\]]/g;
 const DASH_LANGUAGE_RE = /\s*[-–—]\s*([A-Za-z][A-Za-z\s]{1,24})$/;
 const FLOOR = 720;
 const CAPTION_LIMIT = 24;
-// Upstream rejects stream endpoints outside its allowed region; forward a
-// region-accepted source IP (override with MOVIEBOX_XFF_IP).
+// Forward a region-accepted source IP for upstream checks.
 const REGION_FORWARD_IP = process.env.MOVIEBOX_XFF_IP || '1.1.1.1';
 const REGION_HEADERS = {
   'X-Forwarded-For': REGION_FORWARD_IP,
@@ -392,7 +391,6 @@ async function mobileRequest(ctx, path, options) {
     };
     let res = await net.request(url, requestOpts);
     // The signed mobile POST is rejected over HTTP/2 (407 signature invalid);
-    // HTTP/1.1 works, so use it first and only fall back to HTTP/2 on failure.
     if (canH2 && (!res || !res.ok)) {
       const alt = await net.requestH2(url, requestOpts);
       if (alt && alt.ok) res = alt;

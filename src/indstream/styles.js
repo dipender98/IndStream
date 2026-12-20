@@ -16,8 +16,7 @@ const STYLE_OPTIONS = [
 const STYLE_IDS = STYLE_OPTIONS.map(function (s) { return s.id; });
 const DEFAULT_STYLE = 'indstream';
 
-// Spec tokens are only read from source-declared text (release text the
-// provider forwarded). Anything not declared stays off the badge.
+// Parse spec tokens from declared release text only.
 function parseSpecs(text) {
   const t = String(text == null ? '' : text);
   const specs = { source: '', codec: '', hdr: [], audio: [], channels: '', tag: '', filename: '' };
@@ -67,9 +66,7 @@ function parseSpecs(text) {
   return specs;
 }
 
-// The release text a provider forwards is the first choice; when it is missing or
-// thin, the file name carried in the stream URL often holds the same codec/source/
-// audio tokens, so fall back to it so spec parsing works for every provider.
+// Prefer provider release text, then the URL filename.
 function specTextOf(raw) {
   const parts = [raw && raw.releaseText, raw && raw.title, raw && raw.quality];
   const urlName = releaseNameFromUrl(raw && raw.url);
@@ -78,7 +75,6 @@ function specTextOf(raw) {
 }
 
 // Last path segment of a media URL, decoded and lightly cleaned. Only the file
-// name is used (never the host), so host words cannot be mistaken for specs.
 function releaseNameFromUrl(url) {
   const text = String(url == null ? '' : url).trim();
   if (!text) return '';
@@ -94,9 +90,7 @@ function releaseNameFromUrl(url) {
   return name.replace(/[_%+]/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
-// The sub-server label is the file host a stream actually resolves to:
-// a tagged declared label wins, then a known file-host brand on the
-// stream URL, then a plain declared label, then the stream host.
+// Derive a display label for the resolved file host.
 const HOST_BRANDS = [
   ['pixeldrain', 'Pixeldrain'],
   ['hubcloud', 'HubCloud'],
@@ -299,8 +293,6 @@ function audioFlagsLine(raw, originalLanguage) {
 }
 
 // IndStream signature: a brand badge, then one icon per meaning.
-// Content type, media origin, dynamic range, codec, size, audio, channels,
-// languages and subtitles each get a single, fixed mark.
 const MEDIA_ORIGIN_ICONS = {
   BluRay: '💿',
   REMUX: '💿',
@@ -400,7 +392,6 @@ function renderIndstream(bits, raw, ctx) {
 }
 
 // --- preset renderers ---
-// Each returns { name, title }. Unknown pieces are omitted, never invented.
 
 function renderLightgdrive(bits, raw, ctx) {
   const ep = episodeTag(ctx);
@@ -571,7 +562,6 @@ function renderNameTitle(provider, raw, ctx, style) {
 }
 
 // Sample data used by the configure page preview. Fictional files, same
-// shape as a real full/episode/basic stream.
 const SAMPLES = [
   {
     label: 'Full details · 2160p movie',

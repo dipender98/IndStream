@@ -34,11 +34,7 @@ function race(providers, context, normalize) {
     const overallTimer = setTimeout(finish, overallMs);
     const startedAtAll = Date.now();
     let lastProductiveAt = startedAtAll;
-    // Stop waiting on stragglers once enough streams have landed and the
-    // productive providers have gone quiet, or when only two providers are
-    // still out and a usable list already exists; status probes need every settle.
-    // A pending slow-tagged provider gets a fair window, then a strong result
-    // can finish the race instead of waiting the full cap.
+    // Finish early once enough streams have settled; give slow-tagged providers a short grace window.
     const earlyFinish = !context.onProviderResult;
     const settledFlags = providers.map(function () { return false; });
     const earlyTimer = earlyFinish ? setInterval(function () {

@@ -47,9 +47,7 @@ function proxyEnabled() {
   return !!proxyDispatcher;
 }
 
-// Optional host patterns (EGRESS_PROXY_HOSTS, comma-separated globs like
-// "vcloud.*" or plain domains) restricting the proxy to blocked hosts only;
-// unset means every request goes through the proxy.
+// Optional EGRESS_PROXY_HOSTS glob list limits proxy use; unset proxies all requests.
 let proxyPatterns = [];
 function compileProxyHosts(raw) {
   const out = [];
@@ -154,8 +152,7 @@ function failure(url, message) {
   return { ok: false, status: 0, url: url, headers: null, text: '', error: message };
 }
 
-// Timer fallback for runtimes without AbortController. The underlying request
-// cannot be cancelled there, but the caller still stops waiting.
+// Timer fallback when AbortController is unavailable.
 function timed(promise, ms) {
   return new Promise(function (resolve, reject) {
     const timer = setTimeout(function () {
@@ -352,8 +349,7 @@ function postText(url, body, options) {
   });
 }
 
-// HTTP/2 client used by hosts that reject HTTP/1.1 requests. It sends only the
-// caller's headers (a stock browser UA can be the trigger for a 403).
+// HTTP/2 client for hosts that reject HTTP/1.1 requests.
 const h2Sessions = new Map();
 
 function h2PoolKey(origin, viaProxy) {
@@ -399,8 +395,7 @@ function h2SessionFor(origin) {
   return trackH2Session(origin, http2.connect(origin), false);
 }
 
-// Opens a socket to the origin through the configured proxy (CONNECT, then
-// TLS for https origins) so HTTP/2 sessions can share the proxied egress.
+// Open a proxied socket/tunnel for HTTP/2 sessions.
 function proxyTunnelSocket(origin, timeoutMs) {
   return new Promise(function (resolve, reject) {
     const target = new URL(origin);

@@ -19,7 +19,6 @@ function isLiveManifest(text, type) {
 }
 
 // A definitive answer from a byte-range probe; null means the host did not
-// answer clearly and the stream should be left alone.
 function rangeSeekable(response) {
   if (!response) return null;
   const range = (response.headers && response.headers.get && response.headers.get('content-range')) || '';
@@ -64,8 +63,7 @@ async function verifyLink(client, url, headers, options) {
   return linkState(res);
 }
 
-// Repeat checks within one resolve are wasted work: providers often expose the
-// same media under more than one label. Kept short so recovery is immediate.
+// Cache probe results briefly within a resolve.
 const VERIFY_TTL_MS = 5000;
 const verifyCache = new Map();
 const verifyInFlight = new Map();
@@ -94,8 +92,7 @@ function cachedVerify(net, stream, options) {
   return pending;
 }
 
-// Drops only streams a byte-range probe proves dead. Hosts are matched with a
-// caller-supplied regex so stable CDNs are never probed.
+// Drop only streams a byte-range probe proves dead.
 async function filterStreams(client, streams, options) {
   const list = Array.isArray(streams) ? streams : [];
   const opts = options || {};

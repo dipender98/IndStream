@@ -121,14 +121,11 @@ module.exports = {
       const audio = languageFrom(postTitle).concat(groupAudio(groups.map(function (g) { return g.heading; })));
       const audioOut = util.languageNames(audio).join(', ');
       const wanted = type === 'tv' ? { season: season, episode: episode } : null;
-      // One heading lists one file; its gateways are mirrors of it. Resolve
-      // groups in parallel but stop at the first working mirror per group
-      // instead of resolving every mirror before picking.
+      // Resolve gateway mirrors per quality group.
       const groupResults = await http.parallelMap(groups, 6, async function (group) {
         if (Date.now() > deadline) return null;
         const gateways = group.embeds.filter(isGateway);
-        // Vcloud mirrors first: their R2 finals are fast direct files and
-        // carry the Vcloud server label; other mirrors stay as fallbacks.
+        // Prefer vcloud mirrors first.
         gateways.sort(function (a, b) {
           const av = /^https?:\/\/vcloud\./i.test(a) ? 0 : 1;
           const bv = /^https?:\/\/vcloud\./i.test(b) ? 0 : 1;
@@ -603,7 +600,6 @@ async function resolveVcloud(net, vcloudUrl, referer, deadline, wanted) {
   const inner = decode(m[1]);
   if (!inner || inner.indexOf('http') !== 0) return [];
   // The token page signs a fresh set per request, so a blank page is worth one retry.
-  // HTTP/1.1 first reuses the pooled tunnel from the page fetch; HTTP/2 is the fallback.
   for (let attempt = 0; attempt < 2; attempt += 1) {
     if (deadline && Date.now() > deadline - 300) return [];
     let token = '';
@@ -623,8 +619,7 @@ async function resolveVcloud(net, vcloudUrl, referer, deadline, wanted) {
   return [];
 }
 
-// Gateway label for a resolved file: the bracket tag on its download
-// button when the page declares one, otherwise the plain gateway name.
+// Derive a gateway label from the download button text.
 function vcloudServerLabel(token, url) {
   const re = /<a\b[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
   let match;

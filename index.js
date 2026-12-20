@@ -37,8 +37,7 @@ const bollyflix = require('./src/indstream/providers/bollyflix');
 const streamCacheModule = require('./src/indstream/cache');
 const userStoreModule = require('./src/indstream/userStore');
 
-// Identical repeat requests (navigation back and forth) reuse the last
-// resolution briefly; signed links stay valid far longer than this window.
+// Reuse identical recent requests briefly.
 const streamCache = streamCacheModule.createTtlCache({ ttlMs: 120000, maxEntries: 400 });
 
 const ALL_PROVIDERS = [hdhub, vidrift, moviebox, hub4k, netmirror, vegamovies, vidlink, moviesdrive, allanime, hianime, animeworld, vidrock, toonix, play4u, bingr, atlantic, bikiniflix, lemovie, punkflix, bollyflix];
@@ -257,8 +256,7 @@ async function resolveStreams(mediaId, mediaType, season, episode, cfg, onProvid
   });
   if (!wanted.length) return [];
 
-  // Count only streams the player can actually use, so health probes do not
-  // report a provider as live on sub-720p or junk links that get filtered out.
+  // Count only player-usable streams (>=720p, non-junk).
   const normalize = function (rawStream, provider, scope) {
     const stream = finalize.normalizeStream(rawStream, provider, scope);
     if (!stream) return null;
@@ -337,7 +335,6 @@ async function checkProviderStatus() {
       }
     })();
   };
-  // Run groups one at a time; splitting the burst keeps both groups off each other's way.
   await runGroup(normalProbes, normal);
   await runGroup(animeProbes, anime);
   providers.forEach(function (p) {
@@ -957,7 +954,7 @@ const server = http.createServer(function (req, res) {
   });
 });
 server.headersTimeout = 30000;
-// Must exceed the largest selectable provider budget (10s) plus the racer's hard-stop margin.
+// Must exceed the largest provider budget plus the racer's margin.
 server.requestTimeout = 40000;
 server.keepAliveTimeout = 5000;
 

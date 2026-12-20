@@ -7,13 +7,11 @@ const streamProbe = require('../probe');
 
 const BASE = 'https://hdhub.thevolecitor.qzz.io';
 
-// These hosts serve HTML file pages, not media; the player cannot use them.
+// HTML file-page hosts the player cannot use.
 const FILE_PAGE_RE = /(?:^|\/\/)(?:[^/]+\.)?(?:hubdrive|hubcloud|hubcdn|gdrive)[^/]*\.[a-z]{2,}(?:\/|\?|$)/i;
-// Drive and pixeldrain links expire or hit quotas; some HLS edges reject hotlinks.
+// Hosts that need a live check before emit.
 const VERIFY_RE = /googleusercontent\.com|pixeldrain\.|cloudwindow-route\.|qzz\.io|r2\.cloudflarestorage\.com/i;
 
-// The addon tags each release with the catalog it came from as the trailing
-// "Host | Source" token; release group tags can point somewhere else.
 function sourceOf(text) {
   const value = String(text || '').trim();
   const tail = value.match(/\|\s*(4KHDHub|HdHub(?:4u)?)\s*$/i);
@@ -21,8 +19,7 @@ function sourceOf(text) {
   return /4khd\s*hub/i.test(value) ? '4KHDHub' : 'HdHub4u';
 }
 
-// Release titles declare audio names; codecs, subtitles and file extensions can
-// look like language codes, so accept full names and unambiguous 3-letter codes only.
+// Audio from declared release names/codes only.
 function audioLabel(raw) {
   const text = String(raw == null ? '' : raw).trim();
   if (!text) return '';

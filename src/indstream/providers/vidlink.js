@@ -305,7 +305,6 @@ module.exports = {
     if (!out.length) return [];
 
     // Movie qualities can be landing pages that only fail inconclusively
-    // (slow host, no media response); keep only proven playable responses.
     const canVerify = net && typeof net.request === 'function';
     const checked = await http.parallelMap(out, 4, function (stream) {
       if (!canVerify) return stream;

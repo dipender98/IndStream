@@ -78,7 +78,6 @@ function titleScore(query, candidate, year, candidateYear) {
 }
 
 // Extra words after the query title are only accepted when they are release
-// metadata; a different subtitle or sequel means the hit is another title.
 const TITLE_META_RE = /^(?:(?:19|20)\d{2}|season\s*\d+(?:\s*[-–]\s*\d+)?|s\d{1,2}(?:e\d{1,3})?|e\d{1,3}|4k|2160p|1440p|1080p|720p|480p|dual|multi|hindi|english|tamil|telugu|malayalam|kannada|bangla|bengali|urdu|web(?:-?dl|-?rip)?|bluray|blu-ray|bdrip|brrip|hdrip|dvdrip|hdtv|cam|esub(?:s)?|hevc|x264|x265|h264|h265|aac|ddp?|51|71|10bit|nf|amzn|dsnp|hmax|full|movie|series|complete|\[|\()/i;
 
 function titleFits(query, candidate, year) {
@@ -340,8 +339,7 @@ function parseDashHeights(text) {
   return result;
 }
 
-// Deduplicates by URL with the query stripped. When a comparator is supplied,
-// the best duplicate wins instead of the first one to arrive.
+// Dedupes by URL (query stripped); comparator picks the better duplicate.
 function dedupeStreams(streams, compare) {
   const byKey = {};
   (streams || []).forEach(function (stream) {
@@ -361,8 +359,7 @@ function dedupeStreams(streams, compare) {
   return out;
 }
 
-// Stream ids arrive as "tt1234567", "tmdb:123", optionally with ":season:episode".
-// Some clients percent-encode the separators inside the path segment.
+// Parse ids like "tt1234567" / "tmdb:123" with optional ":season:episode".
 function parseStreamId(raw) {
   const text = String(raw == null ? '' : raw).trim();
   if (!text || text.length > 256) return null;
