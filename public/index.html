@@ -3,67 +3,66 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0b0b0c">
+<meta name="theme-color" content="#09090a">
 <meta name="color-scheme" content="dark">
 <title>IndStream — Every source. One manifest.</title>
-<meta name="description" content="IndStream adds every streaming source to Nuvio and Stremio — your servers, your quality, your languages. Free, no account required.">
+<meta name="description" content="Every streaming source in Nuvio and Stremio. One URL, free, no account.">
 <meta property="og:title" content="IndStream — Every source. One manifest.">
-<meta property="og:description" content="Configure once, copy one URL, and every source appears inside Nuvio and Stremio. Free, open source, no account required.">
+<meta property="og:description" content="Configure once, copy one URL, and every source appears inside Nuvio and Stremio.">
 <meta property="og:type" content="website">
 <meta name="twitter:card" content="summary">
 <link rel="icon" href="/logo.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/style.css?v=44">
+<link rel="stylesheet" href="/style.css?v=45">
 </head>
 <body>
 <noscript><p style="max-width:46ch;margin:3rem auto;padding:0 1.25rem;color:#e8e8ea;font-family:system-ui,sans-serif">JavaScript is required to use the IndStream configurator.</p></noscript>
 
 <a class="skip-link" href="#main">Skip to content</a>
-<div class="aurora" aria-hidden="true"><span class="aurora-a"></span><span class="aurora-b"></span><span class="aurora-c"></span></div>
 <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
 
 <aside class="sidebar" id="sidebar" aria-label="IndStream">
   <div class="brand-block">
     <a class="brand-mark" href="/" aria-label="IndStream home">
-      <img src="/logo.png" alt="IndStream" width="58" height="58" decoding="async">
+      <img src="/logo.png" alt="IndStream" width="40" height="40" decoding="async">
     </a>
     <div class="brand-text">
       <div class="brand-name">IndStream</div>
       <div class="brand-sub">Nuvio · Stremio</div>
     </div>
-    <button class="icon-btn drawer-close" id="drawerClose" aria-label="Close menu">
+    <button class="icon-btn drawer-close" id="drawerClose" aria-label="Close menu" type="button">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>
     </button>
   </div>
 
   <nav class="nav" id="nav" aria-label="Sections">
     <div class="nav-label">Set up</div>
-    <button class="nav-item" data-section="profiles">
+    <button class="nav-item" data-section="profiles" type="button">
       <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 12 10 5 10-5"/><path d="m2 17 10 5 10-5"/></svg>
       <span class="nav-text">Presets</span>
       <span class="nav-badge" id="profilesBadge">1</span>
     </button>
-    <button class="nav-item" data-section="sources">
+    <button class="nav-item" data-section="sources" type="button">
       <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><line x1="6" y1="6.5" x2="6.01" y2="6.5"/><line x1="6" y1="17.5" x2="6.01" y2="17.5"/></svg>
       <span class="nav-text">Sources</span>
-      <span class="nav-badge" id="sourcesBadge">5</span>
+      <span class="nav-badge" id="sourcesBadge">12</span>
     </button>
-    <button class="nav-item" data-section="filters">
+    <button class="nav-item" data-section="filters" type="button">
       <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16l-6.5 8.5V19l-3 2v-7.5L4 5Z"/></svg>
       <span class="nav-text">Filters</span>
     </button>
-    <button class="nav-item" data-section="output">
+    <button class="nav-item" data-section="output" type="button">
       <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="10 8.5 16 12 10 15.5 10 8.5" fill="currentColor" stroke="none"/></svg>
       <span class="nav-text">Output</span>
     </button>
     <div class="nav-label">Finish</div>
-    <button class="nav-item active" data-section="install">
+    <button class="nav-item active" data-section="install" type="button">
       <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 20h16"/></svg>
       <span class="nav-text">Install</span>
     </button>
-    <button class="nav-item" data-section="status">
+    <button class="nav-item" data-section="status" type="button">
       <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l3-9 4 18 3-9h4"/></svg>
       <span class="nav-text">Status</span>
     </button>
@@ -76,7 +75,7 @@
       <span class="account-sub" id="accountSub">Local preferences</span>
     </span>
   </button>
-  <button class="nav-item sign-out" id="signOutBtn" hidden>
+  <button class="nav-item sign-out" id="signOutBtn" type="button" hidden>
     <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
     <span class="nav-text">Sign out</span>
   </button>
@@ -85,7 +84,7 @@
 <main class="main" id="main" tabindex="-1">
 
   <header class="main-header">
-    <button class="icon-btn hamburger" id="hamburger" aria-label="Open menu" aria-expanded="false" aria-controls="sidebar">
+    <button class="icon-btn hamburger" id="hamburger" aria-label="Open menu" aria-expanded="false" aria-controls="sidebar" type="button">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>
     </button>
     <div class="header-titles">
@@ -117,11 +116,11 @@
       <div class="hero-inner">
         <div class="hero-copy">
           <div class="eyebrow-row">
-            <p class="eyebrow"><span class="eyebrow-dot"></span> Nuvio · Stremio · Install status</p>
+            <p class="eyebrow"><span class="eyebrow-dot"></span> Nuvio · Stremio</p>
             <span class="ready-pill">Ready to install</span>
           </div>
           <h1 class="install-title">Every source.<br>One manifest.</h1>
-          <p class="install-lede">Configure once. Copy a single URL that carries your sources, languages, quality order and stream style straight into Nuvio or Stremio.</p>
+          <p class="install-lede">Configure once. One URL for Nuvio and Stremio.</p>
 
           <div class="field-label" id="manifestUrlLabel">Your addon URL</div>
           <div class="url-row">
@@ -137,10 +136,7 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="17" height="17" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 20h16"/></svg>
               Install addon
             </button>
-            <button class="btn-ghost" id="configureBtn" type="button">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="17" height="17" aria-hidden="true"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="8" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="18" r="2"/></svg>
-              Configure
-            </button>
+            <button class="btn-ghost" id="configureBtn" type="button">Configure</button>
             <button class="text-btn" id="resetInstall" type="button">Reset</button>
           </div>
 
@@ -150,11 +146,11 @@
             <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 10"/></svg>Paste once, watch anywhere</li>
           </ul>
           <p class="install-note" id="installState">Guest — copy this URL and paste it into Nuvio or Stremio.</p>
-          <p class="saved-line"><span class="dot-success"></span> Settings save automatically on this device.</p>
+          <p class="saved-line"><span class="dot-success"></span> Settings save automatically.</p>
         </div>
 
         <aside class="stream-mock" aria-hidden="true">
-          <div class="mock-chrome"><span class="mock-lamp"></span><span class="mock-lamp"></span><span class="mock-lamp"></span><span class="mock-chrome-title">Nuvio · Source selection</span></div>
+          <div class="mock-chrome"><span class="mock-lamp"></span><span class="mock-lamp"></span><span class="mock-lamp"></span><span class="mock-chrome-title">Source selection</span></div>
           <div class="mock-body">
             <div class="mock-meta">
               <div class="mock-title">Inception</div>
@@ -190,9 +186,9 @@
 
     <div class="stat-row" aria-label="Current setup at a glance">
       <div class="stat-card"><span class="stat-label">Sources</span><span class="stat-value"><b id="statSources">12</b><small id="statTotal">/ 12 active</small></span><span class="stat-foot">race independently</span></div>
-      <div class="stat-card"><span class="stat-label">Quality order</span><span class="stat-value"><b id="statFloor">4K → 2K</b></span><span class="stat-foot">best first · below 720p hidden</span></div>
-      <div class="stat-card"><span class="stat-label">Results</span><span class="stat-value"><b id="statResults">40</b><small>per request</small></span><span class="stat-foot">after dedupe &amp; filters</span></div>
-      <div class="stat-card"><span class="stat-label">Stream style</span><span class="stat-value small"><b id="statStyle">IndStream</b></span><span class="stat-foot">how each stream is labelled</span></div>
+      <div class="stat-card"><span class="stat-label">Quality order</span><span class="stat-value"><b id="statFloor">All qualities</b></span><span class="stat-foot">best first · below 720p hidden</span></div>
+      <div class="stat-card"><span class="stat-label">Results</span><span class="stat-value"><b id="statResults">No limit</b></span><span class="stat-foot">after dedupe &amp; filters</span></div>
+      <div class="stat-card"><span class="stat-label">Stream style</span><span class="stat-value small"><b id="statStyle">IndStream</b></span><span class="stat-foot">how streams are labelled</span></div>
     </div>
 
     <button class="btn-quiet wide" id="installGoogleBtn" type="button" hidden>Connect Google account</button>
@@ -204,7 +200,7 @@
       <div>
         <p class="panel-eyebrow">Personal setups</p>
         <h2>Presets</h2>
-        <p class="panel-sub">Saved setups — each with its own addon URL. Signed in, every preset stays in sync with your account.</p>
+        <p class="panel-sub">Each preset has its own addon URL. Signed in, they stay in sync.</p>
       </div>
       <div class="panel-actions">
         <button class="btn-quiet small" id="importProfileBtn" type="button">Import URL</button>
@@ -220,17 +216,17 @@
       <div>
         <p class="panel-eyebrow">Where it comes from</p>
         <h2 id="sourcesHeading">Sources <span class="count-pill" id="sourcesCount">12 selected</span></h2>
-        <p class="panel-sub">Select 5–6 sources for a good balance of coverage and speed.</p>
+        <p class="panel-sub">5–6 sources is the sweet spot for speed and coverage.</p>
       </div>
       <div class="panel-actions">
         <button class="text-btn" id="sourcesAll" type="button">All</button>
         <button class="text-btn" id="sourcesNone" type="button">Recommended</button>
       </div>
     </div>
-    <div class="rank-head"><span>Movie &amp; Series Provider</span><small>Toggle to allow or hide a source · drag or use the arrows to set priority</small></div>
+    <div class="rank-head"><span>Movie &amp; Series</span><small>Toggle to allow · drag to rank</small></div>
     <ol class="rank-list" id="sourceList" role="list" aria-labelledby="sourcesHeading"></ol>
     <div class="rank-gap">
-      <div class="rank-head"><span id="animeHeading">Anime providers</span><small>Anime-specialized catalog and picks — different from the general list</small></div>
+      <div class="rank-head"><span id="animeHeading">Anime</span><small>Separate category · on by default</small></div>
     </div>
     <ol class="rank-list" id="animeSourceList" role="list" aria-labelledby="animeHeading"></ol>
   </section>
@@ -240,24 +236,24 @@
     <div class="panel-head">
       <p class="panel-eyebrow">What gets through</p>
       <h2>Filters</h2>
-      <p class="panel-sub">Quality first, then your language order. Everything below 720p never reaches your remote.</p>
+      <p class="panel-sub">Below 720p never reaches your remote.</p>
     </div>
 
     <div class="card">
       <div class="card-head row-head"><span id="languagesLabel">Languages</span><button class="text-btn" id="clearLangs" type="button">Clear all</button></div>
-      <input class="select lang-search" id="langSearch" type="text" placeholder="Search languages..." aria-label="Search languages" autocomplete="off" spellcheck="false">
+      <input class="select lang-search" id="langSearch" type="text" placeholder="Search languages…" aria-label="Search languages" autocomplete="off" spellcheck="false">
       <div class="chips" id="langs"></div>
-      <div class="rank-head"><span>Language ranking</span><small>First to last — decides which language wins ties. Drag or tap the arrows</small></div>
+      <div class="rank-head"><span>Language ranking</span><small>First wins ties · drag or use arrows</small></div>
       <ol class="rank-list" id="langRank" role="list"></ol>
-      <p class="rank-empty" id="langRankEmpty" hidden>No languages selected — every language counts equally.</p>
-      <label class="switch"><input type="checkbox" id="langStrict"><span class="switch-track"></span><span class="switch-copy"><b>Strict languages</b><small>Hide streams in other languages entirely</small></span></label>
+      <p class="rank-empty" id="langRankEmpty" hidden>No languages selected — all count equally.</p>
+      <label class="switch"><input type="checkbox" id="langStrict"><span class="switch-track"></span><span class="switch-copy"><b>Strict languages</b><small>Hide other languages entirely.</small></span></label>
     </div>
 
     <div class="card">
       <div class="card-head" id="qualityLabel">Quality order</div>
-      <div class="rank-head"><span>Quality preference</span><small>Tap the toggle to allow or hide a quality — drag or use the arrows to reorder what wins</small></div>
+      <div class="rank-head"><span>Quality preference</span><small>Toggle to allow · drag to reorder</small></div>
       <ol class="rank-list" id="qualityRank" role="list" aria-labelledby="qualityLabel"></ol>
-      <p class="card-hint">Known below 720p is always hidden. Auto covers other detected heights; Unknown means no height detected. At least one quality stays on.</p>
+      <p class="card-hint">Below 720p is always hidden. At least one quality stays on.</p>
     </div>
 
     <div class="card">
@@ -286,12 +282,12 @@
         <option value="100">100 GB</option>
         <option value="200">200 GB</option>
       </select>
-      <p class="card-hint">Whole GB values. Streams with no declared size are always shown.</p>
+      <p class="card-hint">Whole GB values. No declared size is always shown.</p>
     </div>
 
-    <label class="switch card"><input type="checkbox" id="probeQuality"><span class="switch-track"></span><span class="switch-copy"><b>Probe streams</b><small>Read stream manifests to detect missing quality and audio tracks. Slower, but labels more streams.</small></span></label>
-    <label class="switch card"><input type="checkbox" id="hideNonSeekable"><span class="switch-track"></span><span class="switch-copy"><b>Hide non-seekable streams</b><small>Drop live HLS/DASH streams that cannot be scrubbed.</small></span></label>
-    <label class="switch card"><input type="checkbox" id="includeDash" checked><span class="switch-track"></span><span class="switch-copy"><b>Include DASH streams</b><small>Drop .mpd streams if your player stutters on them.</small></span></label>
+    <label class="switch card"><input type="checkbox" id="probeQuality"><span class="switch-track"></span><span class="switch-copy"><b>Probe streams</b><small>Slower, but labels more streams.</small></span></label>
+    <label class="switch card"><input type="checkbox" id="hideNonSeekable"><span class="switch-track"></span><span class="switch-copy"><b>Hide non-seekable</b><small>Drop live streams that cannot be scrubbed.</small></span></label>
+    <label class="switch card"><input type="checkbox" id="includeDash" checked><span class="switch-track"></span><span class="switch-copy"><b>Include DASH</b><small>Off hides .mpd streams.</small></span></label>
   </section>
 
   <!-- OUTPUT -->
@@ -299,7 +295,7 @@
     <div class="panel-head">
       <p class="panel-eyebrow">How results are delivered</p>
       <h2>Output</h2>
-      <p class="panel-sub">Set the result cap, how long sources get, and how each stream is labelled.</p>
+      <p class="panel-sub">Result cap, timeout, and stream labels.</p>
     </div>
 
     <div class="card">
@@ -310,7 +306,7 @@
         <button data-value="80" type="button">80</button>
         <button data-value="0" type="button" class="active">No limit</button>
       </div>
-      <p class="card-hint">More results, longer menus. No limit shows every stream; set a cap to trim the list.</p>
+      <p class="card-hint">No limit shows every stream.</p>
     </div>
 
     <div class="card">
@@ -321,7 +317,7 @@
         <button data-value="10" type="button">10s</button>
         <button data-value="15" type="button">15s</button>
       </div>
-      <p class="card-hint">How long IndStream waits for a slow source before showing what it has.</p>
+      <p class="card-hint">How long a slow source gets.</p>
     </div>
 
     <div class="card">
@@ -339,7 +335,7 @@
     <div class="panel-head">
       <p class="panel-eyebrow">Provider health</p>
       <h2>Status</h2>
-      <p class="panel-sub">The server checks every provider twice a day. This page always shows the latest server result.</p>
+      <p class="panel-sub">The server checks every provider twice a day.</p>
     </div>
     <div class="card status-card">
       <div class="status-top">
@@ -380,9 +376,9 @@
     <button class="icon-btn modal-close" id="welcomeClose" type="button" aria-label="Close">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>
     </button>
-    <img class="modal-logo" src="/logo.png" alt="IndStream" width="58" height="58" decoding="async">
+    <img class="modal-logo" src="/logo.png" alt="IndStream" width="52" height="52" decoding="async">
     <h2>Welcome to IndStream</h2>
-    <p id="modalIntro">Stay local, or sign in with Google. Either way, settings save on this device.</p>
+    <p id="modalIntro">Sign in to sync presets, or stay local.</p>
     <button class="btn-google" id="modalGoogleBtn" type="button" hidden>
       <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"/><path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"/><path fill="#FBBC05" d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"/><path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09C6.22 6.86 8.87 4.75 12 4.75z"/></svg>
       Continue with Google
@@ -441,7 +437,7 @@
   <div class="palette-box">
     <div class="palette-input-row">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" width="18" height="18" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.5" y2="16.5"/></svg>
-      <input id="paletteInput" type="text" placeholder="Type a command..." autocomplete="off" spellcheck="false" aria-label="Command" role="combobox" aria-expanded="true" aria-controls="paletteList" aria-autocomplete="list">
+      <input id="paletteInput" type="text" placeholder="Type a command…" autocomplete="off" spellcheck="false" aria-label="Command" role="combobox" aria-expanded="true" aria-controls="paletteList" aria-autocomplete="list">
       <kbd class="palette-esc">esc</kbd>
     </div>
     <ul class="palette-list" id="paletteList" role="listbox"></ul>
@@ -450,6 +446,6 @@
 </div>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<script src="/app.js?v=23"></script>
+<script src="/app.js?v=24"></script>
 </body>
 </html>
