@@ -31,9 +31,10 @@ const play4u = require('../src/indstream/providers/play4u');
 const bingr = require('../src/indstream/providers/bingr');
 const atlantic = require('../src/indstream/providers/atlantic');
 const bikiniflix = require('../src/indstream/providers/bikiniflix');
-const lemovie = require('../src/indstream/providers/lemovie');
 const punkflix = require('../src/indstream/providers/punkflix');
 const bollyflix = require('../src/indstream/providers/bollyflix');
+const vidrock = require('../src/indstream/providers/vidrock');
+const toonix = require('../src/indstream/providers/toonix');
 const filehost = require('../src/indstream/filehost');
 const userStore = require('../src/indstream/userStore');
 
@@ -754,6 +755,53 @@ test('egress proxy host patterns match globs and plain domains', async function 
   assert.strictEqual(http._test.matchesAnyProxyHost('vegamoviez.cv', pats), false);
   assert.strictEqual(http._test.matchesAnyProxyHost('vcloud.my.evil.com', pats), false);
   assert.strictEqual(http._test.compileProxyHosts('').length, 0);
+});
+
+section('probe');
+test('mediaKind classifies media containers and wrapped payloads', function () {
+  const ts = new Uint8Array(1024);
+  ts[0] = 0x47; ts[188] = 0x47;
+  assert.strictEqual(streamProbe.mediaKind(ts), 'ts');
+  assert.strictEqual(streamProbe.mediaKind(new Uint8Array([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d])), 'mp4');
+  assert.strictEqual(streamProbe.mediaKind(new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x01])), 'mkv');
+  assert.strictEqual(streamProbe.mediaKind(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])), 'png');
+  assert.strictEqual(streamProbe.mediaKind(new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50])), 'webp');
+  assert.strictEqual(streamProbe.mediaKind(new TextEncoder().encode('<!DOCTYPE html><html></html>')), 'html');
+  assert.strictEqual(streamProbe.mediaKind(new TextEncoder().encode('{"error":"missing"}')), 'json');
+  assert.strictEqual(streamProbe.mediaKind(new Uint8Array([0, 1, 2, 3])), '');
+});
+test('verifyPlayable follows the playlist chain and rejects wrapped fragments', async function () {
+  const master = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080\nhttps://cdn.example.com/variant.m3u8\n';
+  const media = '#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\nhttps://cdn.example.com/seg0\n#EXT-X-ENDLIST\n';
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+  const ts = new Uint8Array(1024);
+  ts[0] = 0x47; ts[188] = 0x47;
+  const netFor = function (bytes) {
+    return {
+      getText: async function (url) {
+        return /variant/.test(url) ? media : master;
+      },
+      request: async function (url) {
+        return { ok: true, status: 206, url: url, headers: null, text: '', bytes: bytes };
+      },
+    };
+  };
+  assert.strictEqual(
+    await streamProbe.verifyPlayable(netFor(png), 'https://cdn.example.com/master.m3u8', {}, { timeoutMs: 1000 }),
+    false
+  );
+  assert.strictEqual(
+    await streamProbe.verifyPlayable(netFor(ts), 'https://cdn.example.com/master.m3u8', {}, { timeoutMs: 1000 }),
+    true
+  );
+  const deadNet = {
+    getText: async function (url) { return /variant/.test(url) ? media : master; },
+    request: async function (url) { return { ok: false, status: 0, url: url, headers: null, text: '', error: 'timeout' }; },
+  };
+  assert.strictEqual(
+    await streamProbe.verifyPlayable(deadNet, 'https://cdn.example.com/master.m3u8', {}, { timeoutMs: 1000 }),
+    null
+  );
 });
 
 section('hdhub');
@@ -1490,6 +1538,33 @@ test('atlantic heightOf parses quality strings', function () {
   assert.strictEqual(atlantic._test.heightOf('360p'), 360);
   assert.strictEqual(atlantic._test.heightOf(''), 0);
 });
+test('atlantic omits Referer on resolved streams', async function () {
+  let apiHeaders = null;
+  const ctx = {
+    type: 'movie',
+    tmdbId: '27205',
+    deadline: Date.now() + 5000,
+    timeoutMs: 5000,
+    log: function () {},
+    http: {
+      getJson: async function (url, opts) {
+        apiHeaders = opts && opts.headers;
+        return { tracks: [
+          { url: 'https://cdn.example.com/1080.mp4?sign=x', quality: '1080p', lang: 'Original' },
+          { url: 'https://cdn.example.com/480.mp4?sign=y', quality: '480p', lang: 'Original' },
+        ] };
+      },
+    },
+  };
+  const streams = await atlantic.resolve(ctx);
+  assert.strictEqual(streams.length, 1);
+  assert.strictEqual(streams[0].height, 1080);
+  assert.ok(apiHeaders && apiHeaders.Referer, 'api call keeps its Referer');
+  const streamHeaders = streams[0].headers || {};
+  assert.ok(!Object.keys(streamHeaders).some(function (key) {
+    return /^(referer|origin)$/i.test(key);
+  }), 'stream headers must not carry Referer/Origin');
+});
 
 section('bikiniflix');
 test('bikiniAsset resolves the asset url and captions', function () {
@@ -1523,34 +1598,57 @@ test('bikiniCaptions accepts the subtitles alias', function () {
   assert.strictEqual(caps[0].label, 'English');
 });
 
-section('lemovie');
-test('streamUrlFromHtml reads the signed playlist var', function () {
-  const html = '<script>const streamUrl = "/playlist-linode/movie/27205/master.m3u8?token=djE6abc"; const mediaId = \'27205\';</script>';
-  assert.strictEqual(
-    lemovie._test.streamUrlFromHtml(html),
-    '/playlist-linode/movie/27205/master.m3u8?token=djE6abc'
-  );
+section('vidrock');
+test('verifyEntry drops HLS whose first fragment is image-wrapped', async function () {
+  const master = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080\nhttps://cdn.example.com/seg/variant.m3u8\n';
+  const media = '#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\nhttps://cdn.example.com/seg/seg0\n#EXT-X-ENDLIST\n';
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+  const ts = new Uint8Array(1024);
+  ts[0] = 0x47; ts[188] = 0x47;
+  const netFor = function (bytes) {
+    return {
+      getText: async function (url) { return /variant/.test(url) ? media : master; },
+      request: async function (url) {
+        return { ok: true, status: 206, url: url, headers: null, text: '', bytes: bytes };
+      },
+    };
+  };
+  const entry = { name: 'Server', info: { type: 'hls' }, url: 'https://cdn.example.com/master.m3u8' };
+  const deadline = Date.now() + 5000;
+  assert.strictEqual(await vidrock._test.verifyEntry(netFor(png), entry, deadline), null);
+  const ok = await vidrock._test.verifyEntry(netFor(ts), entry, deadline);
+  assert.ok(ok && ok.type === 'hls' && ok.height === 1080);
 });
-test('streamUrlFromHtml falls back to a quoted playlist path', function () {
-  const html = '<script>window.__x = "/playlist-linode/tv/66732/1/1/master.m3u8?token=zz";</script>';
-  assert.strictEqual(
-    lemovie._test.streamUrlFromHtml(html),
-    '/playlist-linode/tv/66732/1/1/master.m3u8?token=zz'
-  );
-  assert.strictEqual(lemovie._test.streamUrlFromHtml('<html></html>'), '');
-  assert.strictEqual(lemovie._test.streamUrlFromHtml(''), '');
-  assert.strictEqual(lemovie._test.streamUrlFromHtml(null), '');
-});
-test('lemovie subtitleTracks keeps signed subtitle uris intact', function () {
-  const master = [
-    '#EXTM3U',
-    '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="Hindi",URI="audio_1.m3u8?token=tok"',
-    '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="Arabic",LANGUAGE="ar",URI="subs_ar.m3u8?token=tok"',
-  ].join('\n');
-  const subs = lemovie._test.subtitleTracks(master, 'https://embed.example.com/playlist-linode/movie/27205/master.m3u8?token=tok');
-  assert.strictEqual(subs.length, 1);
-  assert.strictEqual(subs[0].url, 'https://embed.example.com/playlist-linode/movie/27205/subs_ar.m3u8?token=tok');
-  assert.strictEqual(subs[0].lang, 'ar');
+
+section('toonix');
+test('extract keeps only streams with a proven fragment', async function () {
+  const master = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=3000000,RESOLUTION=1920x1080\nhttps://toonix.bond/api/stream/variant.m3u8\n';
+  const media = '#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\nhttps://media.toonix.bond/d?u=abc\n#EXT-X-ENDLIST\n';
+  const flight = '{"servers":[{"key":"ra","src":"https://toonix.bond/api/stream/s/abc"},' +
+    '{"key":"ad-hx","src":"https://toonix.bond/api/hydrax/xyz"}]}';
+  const net = {
+    getText: async function (url) {
+      if (url.indexOf('/api/stream/variant') >= 0) return media;
+      if (url.indexOf('/api/stream/') >= 0) return master;
+      return '';
+    },
+    getJson: async function () {
+      return { qualities: [{ src: 'https://v4.hlsfastedge.workers.dev/v.mp4?filename=video.mp4', label: '1080p' }] };
+    },
+    request: async function (url) {
+      if (url.indexOf('media.toonix.bond') >= 0) {
+        return { ok: false, status: 0, url: url, headers: null, text: '', error: 'timeout' };
+      }
+      return {
+        ok: true, status: 206, url: url, text: '',
+        headers: { get: function () { return 'video/mp4'; } },
+      };
+    },
+  };
+  const out = await toonix._test.extract(net, flight, 'Title', Date.now() + 5000);
+  assert.strictEqual(out.length, 1);
+  assert.strictEqual(out[0].server, 'Server 2');
+  assert.strictEqual(out[0].url.indexOf('workers.dev') >= 0, true);
 });
 
 test('tvGroupFits rejects season packs and other seasons', function () {
@@ -1625,6 +1723,56 @@ test('bollyflix pickFinal prefers google finals and drops redirectors', function
   const busy = 'https://busycdn.instadl.rest/abc?bytes=100';
   assert.strictEqual(bollyflix._test.pickFinal([busy, google]), google);
   assert.strictEqual(bollyflix._test.pickFinal([busy]), '');
+});
+test('bollyflix harvest skips navigation noise paths', function () {
+  const html = '<a href="https://validate.example.workers.dev/en/mirror/abc">Mirror</a>' +
+    '<a href="https://validate.example.workers.dev/en/tutorials">Tutorials</a>' +
+    '<a href="https://example.com/copyright-policy">Copyright</a>' +
+    '<a href="https://dl.example.com/movie.mkv">Download</a>';
+  const found = bollyflix._test.harvest(html, 'https://example.com/');
+  assert.deepStrictEqual(found.map(function (f) { return f.url; }), ['https://dl.example.com/movie.mkv']);
+});
+test('bollyflix firstFinal skips download workers that land on an HTML page', async function () {
+  const html = new TextEncoder().encode('<!DOCTYPE html><html><body>transfer</body></html>');
+  const mp4 = new Uint8Array([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d]);
+  const net = {
+    request: async function (url) {
+      const wrapped = /workers\.dev/.test(url);
+      return {
+        ok: true, status: 200, url: url, text: '',
+        headers: { get: function () { return wrapped ? 'text/html' : 'video/mp4'; } },
+        bytes: wrapped ? html : mp4,
+      };
+    },
+  };
+  const post = 'https://bollyflix.example/post/';
+  const deadline = Date.now() + 5000;
+  const picked = await bollyflix._test.firstFinal(net, [
+    'https://speed-dl.example.workers.dev/x.mkv',
+    'https://cdn.example.com/movie.mkv',
+  ], post, deadline, 'https://bollyflix.example/');
+  assert.strictEqual(picked, 'https://cdn.example.com/movie.mkv');
+  const none = await bollyflix._test.firstFinal(net, [
+    'https://speed-dl.example.workers.dev/x.mkv',
+  ], post, deadline, 'https://bollyflix.example/');
+  assert.strictEqual(none, '');
+});
+test('bollyflix firstFinal skips finals whose probe returns an HTTP error', async function () {
+  const mp4 = new Uint8Array([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d]);
+  const net = {
+    request: async function (url) {
+      if (/googleusercontent/.test(url)) {
+        return { ok: false, status: 400, url: url, text: '', headers: null, bytes: new Uint8Array(0) };
+      }
+      return { ok: true, status: 200, url: url, text: '', headers: null, bytes: mp4 };
+    },
+  };
+  const deadline = Date.now() + 5000;
+  const picked = await bollyflix._test.firstFinal(net, [
+    'https://video-downloads.googleusercontent.com/dead-token',
+    'https://cdn.example.com/movie.mkv',
+  ], 'https://bollyflix.example/post/', deadline, 'https://bollyflix.example/');
+  assert.strictEqual(picked, 'https://cdn.example.com/movie.mkv');
 });
 
 section('punkflix');
@@ -2193,7 +2341,7 @@ test('registry contract', function () {
   const ids = {};
   assert.deepStrictEqual(
     providers.PROVIDERS.map(function (provider) { return provider.id; }),
-    ['hdhub', 'vidrift', 'moviebox', 'hub4k', 'netmirror', 'vegamovies', 'vidlink', 'moviesdrive', 'allanime', 'hianime', 'animeworld', 'vidrock', 'toonix', 'play4u', 'bingr', 'atlantic', 'bikiniflix', 'lemovie', 'punkflix', 'bollyflix']
+    ['hdhub', 'vidrift', 'moviebox', 'hub4k', 'netmirror', 'vegamovies', 'vidlink', 'moviesdrive', 'allanime', 'hianime', 'animeworld', 'vidrock', 'toonix', 'play4u', 'bingr', 'atlantic', 'bikiniflix', 'punkflix', 'bollyflix']
   );
   providers.PROVIDERS.forEach(function (provider) {
     assert.ok(provider.id, 'missing id');
@@ -2710,9 +2858,9 @@ test('hostServerOf maps known hosts and skips generic or reserved ones', functio
   assert.strictEqual(styles._test.hostServerOf('not a url'), '');
 });
 test('a sub-server equal to the provider name is not repeated', function () {
-  const raw = { url: 'https://segments.lemovie.site/x.m3u8', quality: '1080p', height: 1080 };
-  const out = styles.renderNameTitle({ id: 'lemovie', name: 'LEMovie' }, raw, { type: 'movie', season: 0, episode: 0 }, 'indstream');
-  assert.strictEqual(out.name, 'IND 1080p · LEMovie');
+  const raw = { url: 'https://segments.punkflix.site/x.m3u8', quality: '1080p', height: 1080 };
+  const out = styles.renderNameTitle({ id: 'punkflix', name: 'Punkflix' }, raw, { type: 'movie', season: 0, episode: 0 }, 'indstream');
+  assert.strictEqual(out.name, 'IND 1080p · Punkflix');
 });
 test('toonix server keys map to their display labels', function () {
   const toonix = require('../src/indstream/providers/toonix');

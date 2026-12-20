@@ -3,6 +3,7 @@
 const http = require('../http');
 const util = require('../util');
 const tmdb = require('../tmdb');
+const streamProbe = require('../probe');
 
 const BASES = ['https://new1.bollyflix.tours', 'https://bollyflix.deal'];
 const FLOOR = 720;
@@ -167,11 +168,19 @@ function isFileEntry(url) {
 }
 
 const NOISE_HOST_RE = /^https?:\/\/(filesgram\.xyz|t\.me)(\/|$)/i;
+const NOISE_SEGMENT_RE = /\/(copyright-policy|contact-us|contact|about-us|about|tutorials?|privacy-policy|terms-of-service|terms|dmca|disclaimer|login|sign-up|signup|register)(\/|$)/i;
+const LANG_NAV_RE = /^\/(en|fr|de|es|it|pt|hi|ar)\/(mirror|tutorials?|contact|about|login|signup|register|home)(\/|$)/i;
+
+function isNoisePath(url) {
+  let path = '';
+  try { path = new URL(url).pathname.toLowerCase(); } catch (e) { return true; }
+  return NOISE_SEGMENT_RE.test(path) || LANG_NAV_RE.test(path);
+}
 
 function harvest(html, base) {
   const out = new Map();
   const accept = function (href, tag) {
-    if (!href.startsWith('http') || NOISE_HOST_RE.test(href)) return;
+    if (!href.startsWith('http') || NOISE_HOST_RE.test(href) || isNoisePath(href)) return;
     if (/gdflix/i.test(href) && isNoiseGdflix(href)) return;
     if (!DIRECT_RE.test(href) && !GATEWAY_RE.test(href)) return;
     if (!out.has(href) || (!out.get(href) && tag)) out.set(href, tag || '');
@@ -269,8 +278,8 @@ async function gdflixFiles(net, url, referer, deadline) {
     mirrors = [];
     for (const a of anchors(res.text, res.url)) {
       let href = a.href;
-      if (!href.startsWith('http') || ARCHIVE_RE.test(href)) continue;
-      if (/\/login|t\.me|\/tg\//i.test(href)) continue;
+      if (!href.startsWith('http') || ARCHIVE_RE.test(href) || isNoisePath(href)) continue;
+      if (/t\.me|\/tg\//i.test(href)) continue;
       if (!MIRROR_RE.test(href) && !VIDEO_EXT_RE.test(href)) continue;
       const pd = pixeldrainDirect(href);
       if (pd) href = pd;
@@ -295,7 +304,7 @@ async function expandEntries(net, entries, postUrl, deadline, keepItem) {
   for (let hop = 0; hop < 3; hop++) {
     const gateways = [];
     for (const item of frontier) {
-      if (seenFrontier.has(item.url)) continue;
+      if (seenFrontier.has(item.url) || isNoisePath(item.url)) continue;
       seenFrontier.add(item.url);
       if (isFileEntry(item.url)) {
         if (!files.has(item.url) || (!files.get(item.url) && item.tag)) files.set(item.url, item.tag || '');
@@ -349,7 +358,8 @@ async function finalsFor(net, fileUrl, postUrl, deadline) {
 }
 
 // First playable final wins; redirector unwraps are slow, so stop early.
-async function firstFinal(net, files, postUrl, deadline) {
+const PROBE_RESERVE_MS = 1800;
+async function firstFinal(net, files, postUrl, deadline, referer) {
   const ordered = files.slice().sort(function (a, b) {
     const rank = function (u) {
       if (pixeldrainDirect(u)) return 0;
@@ -362,10 +372,20 @@ async function firstFinal(net, files, postUrl, deadline) {
     return rank(a) - rank(b);
   });
   for (const f of ordered.slice(0, 6)) {
-    if (Date.now() > deadline) break;
-    const finals = await finalsFor(net, f, postUrl, deadline);
+    // Keep enough budget for the media probe; an unprobed pick may be a landing page.
+    if (deadline - Date.now() <= PROBE_RESERVE_MS) break;
+    const finals = await finalsFor(net, f, postUrl, deadline - PROBE_RESERVE_MS);
     const picked = pickFinal(finals);
-    if (picked) return picked;
+    if (!picked) continue;
+    // Some download workers redirect to HTML landing pages; keep looking for real media.
+    const probe = await streamProbe.probeMedia(
+      net,
+      picked,
+      { Referer: referer || postUrl, 'User-Agent': http.DEFAULT_UA },
+      { timeoutMs: 2500, deadline: deadline }
+    );
+    if (probe.state === false || probe.status >= 400) continue;
+    return picked;
   }
   return '';
 }
@@ -443,9 +463,11 @@ module.exports = {
       } : null;
       const results = await http.parallelMap(blocks, 3, async function (block) {
         if (Date.now() > deadline) return null;
-        const expanded = await expandEntries(net, block.urls, post.url, deadline, keepEpisode);
+        // Leave room for final unwrapping and the media probe.
+        const expandDeadline = Math.max(Date.now(), deadline - 3500);
+        const expanded = await expandEntries(net, block.urls, post.url, expandDeadline, keepEpisode);
         const files = episodeTaggedFiles(expanded, type, season, episode);
-        const picked = await firstFinal(net, files.map(function (f) { return f.url; }), post.url, deadline);
+        const picked = await firstFinal(net, files.map(function (f) { return f.url; }), post.url, deadline, base + '/');
         return picked ? { block: block, url: picked } : null;
       });
       for (const r of results) {
@@ -482,5 +504,6 @@ module.exports = {
     pixeldrainDirect: pixeldrainDirect,
     isNoiseGdflix: isNoiseGdflix,
     pickFinal: pickFinal,
+    firstFinal: firstFinal,
   },
 };

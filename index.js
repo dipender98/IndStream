@@ -31,7 +31,6 @@ const play4u = require('./src/indstream/providers/play4u');
 const bingr = require('./src/indstream/providers/bingr');
 const atlantic = require('./src/indstream/providers/atlantic');
 const bikiniflix = require('./src/indstream/providers/bikiniflix');
-const lemovie = require('./src/indstream/providers/lemovie');
 const punkflix = require('./src/indstream/providers/punkflix');
 const bollyflix = require('./src/indstream/providers/bollyflix');
 const streamCacheModule = require('./src/indstream/cache');
@@ -40,10 +39,10 @@ const userStoreModule = require('./src/indstream/userStore');
 // Reuse identical recent requests briefly.
 const streamCache = streamCacheModule.createTtlCache({ ttlMs: 120000, maxEntries: 400 });
 
-const ALL_PROVIDERS = [hdhub, vidrift, moviebox, hub4k, netmirror, vegamovies, vidlink, moviesdrive, allanime, hianime, animeworld, vidrock, toonix, play4u, bingr, atlantic, bikiniflix, lemovie, punkflix, bollyflix];
+const ALL_PROVIDERS = [hdhub, vidrift, moviebox, hub4k, netmirror, vegamovies, vidlink, moviesdrive, allanime, hianime, animeworld, vidrock, toonix, play4u, bingr, atlantic, bikiniflix, punkflix, bollyflix];
 
 // The default install selection; only sources with live-probe evidence belong here.
-const RECOMMENDED_IDS = ['hdhub', 'vidrift', 'vegamovies', 'vidrock', 'animeworld', 'toonix', 'bikiniflix', 'lemovie', 'play4u', 'vidlink', 'punkflix', 'moviebox', 'bingr'];
+const RECOMMENDED_IDS = ['hdhub', 'vidrift', 'vegamovies', 'vidrock', 'animeworld', 'toonix', 'bikiniflix', 'play4u', 'vidlink', 'punkflix', 'moviebox', 'bingr'];
 
 const PORT = Number(process.env.PORT) || 8080;
 const HOST = process.env.HOST || '0.0.0.0';

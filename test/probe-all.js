@@ -4,7 +4,7 @@ const probeLocal = require('./probe-local');
 
 const PROVIDER_IDS = process.argv.slice(2).length
   ? process.argv.slice(2)
-  : ['hdhub', 'vidrift', 'moviebox', 'hub4k', 'netmirror', 'vegamovies', 'vidlink', 'moviesdrive', 'allanime', 'hianime', 'animeworld', 'vidrock', 'toonix', 'play4u', 'bingr', 'bikiniflix', 'lemovie', 'punkflix', 'bollyflix'];
+  : ['hdhub', 'vidrift', 'moviebox', 'hub4k', 'netmirror', 'vegamovies', 'vidlink', 'moviesdrive', 'allanime', 'hianime', 'animeworld', 'vidrock', 'toonix', 'play4u', 'bingr', 'bikiniflix', 'punkflix', 'bollyflix'];
 
 (async function () {
   for (const id of PROVIDER_IDS) {

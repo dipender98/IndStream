@@ -71,6 +71,7 @@ module.exports = {
     parseSearch: parseSearch,
     pickCard: pickCard,
     searchQueries: searchQueries,
+    extract: extract,
     extractServers: extractServers,
     labelOfKey: labelOfKey,
   },
@@ -288,6 +289,7 @@ async function extract(net, html, title, deadline) {
     while ((m = re.exec(flight)) && out.length < 6) add(m[0], '', 0);
   }
 
+  const hlsText = new Map();
   const verified = await http.parallelMap(out, 6, async function (stream) {
     if (stream.height) return stream;
     if (stream.type !== 'hls') return null;
@@ -305,17 +307,24 @@ async function extract(net, html, title, deadline) {
     stream.height = height;
     stream.quality = util.qualityLabel(height);
     if (!stream.language && parsed.languages.length) stream.language = parsed.languages.join(', ');
+    hlsText.set(stream, text);
     return stream;
   });
-  const seenDisplay = {};
-  const deduped = verified.filter(function (stream) {
-    if (!stream) return false;
-    const key = stream.height + '|' + (stream.language || '');
-    if (seenDisplay[key]) return false;
-    seenDisplay[key] = true;
-    return true;
-  });
-  const checked = await http.parallelMap(deduped, 4, function (stream) {
+  const checked = await http.parallelMap(verified, 4, function (stream) {
+    if (!stream) return null;
+    if (stream.type === 'hls' && stream.url.indexOf('/api/stream/') >= 0) {
+      // The proxied fragment host can hang while playlists still load; require a real fragment.
+      return streamProbe.verifyPlayable(net, stream.url, stream.headers, {
+        text: hlsText.get(stream) || '',
+        timeoutMs: 2000,
+        segmentTimeoutMs: 1500,
+        deadline: deadline,
+      }).then(function (state) {
+        return state === true ? stream : null;
+      }, function () {
+        return null;
+      });
+    }
     if (!/workers\.dev/i.test(stream.url)) return stream;
     return streamProbe.verifyLink(net, stream.url, stream.headers, {
       timeoutMs: 2500,
@@ -326,5 +335,12 @@ async function extract(net, html, title, deadline) {
       return stream;
     });
   });
-  return checked.filter(Boolean);
+  const seenDisplay = {};
+  return checked.filter(function (stream) {
+    if (!stream) return false;
+    const key = stream.height + '|' + (stream.language || '');
+    if (seenDisplay[key]) return false;
+    seenDisplay[key] = true;
+    return true;
+  });
 }

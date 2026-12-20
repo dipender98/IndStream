@@ -204,9 +204,9 @@ function blockedUrl(value) {
   }
 }
 
-async function readCapped(response, maxBytes, truncate) {
+async function readCappedBytes(response, maxBytes, truncate) {
   const body = response.body;
-  if (!body || !body.getReader) return response.text();
+  if (!body || !body.getReader) return new Uint8Array(await response.arrayBuffer());
   const reader = body.getReader();
   const chunks = [];
   let total = 0;
@@ -235,7 +235,11 @@ async function readCapped(response, maxBytes, truncate) {
     merged.set(chunk, offset);
     offset += chunk.length;
   }
-  return new TextDecoder().decode(merged);
+  return merged;
+}
+
+async function readCapped(response, maxBytes, truncate) {
+  return new TextDecoder().decode(await readCappedBytes(response, maxBytes, truncate));
 }
 
 async function request(url, options) {
@@ -269,14 +273,16 @@ async function request(url, options) {
     const maxBytes = Number(opts.maxBytes) || 10 * 1024 * 1024;
     const length = Number(response.headers.get('content-length') || 0);
     if (length > maxBytes && !opts.truncate) return failure(url, 'response too large');
-    const text = await readCapped(response, maxBytes, !!opts.truncate);
-    return {
+    const bytes = await readCappedBytes(response, maxBytes, !!opts.truncate);
+    const result = {
       ok: response.ok,
       status: response.status,
       url: response.url || url,
       headers: response.headers,
-      text: text,
+      text: opts.binary ? '' : new TextDecoder().decode(bytes),
     };
+    if (opts.binary) result.bytes = bytes;
+    return result;
   } catch (error) {
     const message = error && error.message ? error.message : String(error);
     return failure(url, message);
@@ -847,6 +853,7 @@ module.exports = {
   firstSuccess: firstSuccess,
   proxyEnabled: proxyEnabled,
   egressSummary: egressSummary,
+  blockedUrl: blockedUrl,
   withTimeout: withTimeout,
   _test: {
     compileProxyHosts: compileProxyHosts,

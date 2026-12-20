@@ -94,11 +94,8 @@ module.exports = {
         language: lang,
         size: '',
         title: (module.exports.name + ' ' + util.qualityLabel(height)).trim(),
-        headers: {
-          'User-Agent': UA,
-          Referer: REFERER,
-          Origin: 'https://atlantic.bz',
-        },
+        // Signed track URLs answer 429 when a Referer is attached, so leave headers off.
+        headers: {},
       });
     });
 

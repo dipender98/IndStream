@@ -4,10 +4,12 @@ const crypto = require('crypto');
 const http = require('../http');
 const util = require('../util');
 const tmdb = require('../tmdb');
+const streamProbe = require('../probe');
 
 const ORIGIN = 'https://vidrock.net';
 const API = ORIGIN + '/api';
 const KEY = Buffer.from('7f3e9c2a8b5d1f4e6a9c3b7d2e5f8a1c4b6d9e2f5a8c1b4d7e9f2a5c8b1d4e7f', 'hex');
+const STREAM_HEADERS = { 'User-Agent': http.DEFAULT_UA, Referer: ORIGIN + '/', Origin: ORIGIN };
 
 function decode(value) {
   let b64 = String(value || '').replace(/-/g, '+').replace(/_/g, '/');
@@ -31,11 +33,13 @@ async function verifyEntry(net, entry, deadline) {
   const declared = util.languageLabel((entry.info && entry.info.language) || '');
   let text = '';
   try {
+    // Height, languages, and the first fragment all sit near the top of the playlist.
     text = await net.getText(url, {
-      timeoutMs: 2000,
+      timeoutMs: 2500,
       deadline: deadline,
-      maxBytes: 2097152,
-      headers: { 'User-Agent': http.DEFAULT_UA, Referer: ORIGIN + '/', Origin: ORIGIN },
+      maxBytes: kind === 'dash' ? 2097152 : 65536,
+      truncate: kind !== 'dash',
+      headers: STREAM_HEADERS,
     });
   } catch (error) {
     return null;
@@ -44,6 +48,14 @@ async function verifyEntry(net, entry, deadline) {
     const parsed = util.parseHlsMaster(text);
     const height = Number(parsed.height) || 0;
     if (!height || util.isKnownBelowFloor(height, 720)) return null;
+    // Some servers serve fragments wrapped in image files; only real media can play.
+    const playable = await streamProbe.verifyPlayable(net, url, STREAM_HEADERS, {
+      text: text,
+      timeoutMs: 2500,
+      segmentTimeoutMs: 2500,
+      deadline: deadline,
+    });
+    if (playable === false) return null;
     const languages = (parsed.languages || []).join(', ');
     return { type: 'hls', height: height, language: languages || declared };
   }
@@ -101,7 +113,7 @@ module.exports = {
     const json = await net.getJson(API + '/' + path, {
       timeoutMs: Math.min(Number(ctx.timeoutMs) || 8000, 8000),
       deadline: ctx.deadline,
-      headers: { 'User-Agent': http.DEFAULT_UA, Referer: ORIGIN + '/', Origin: ORIGIN },
+      headers: STREAM_HEADERS,
     });
     if (!json || typeof json !== 'object') return [];
 
@@ -135,11 +147,7 @@ module.exports = {
         server: String(entry.name || '').trim(),
         size: '',
         title: entry.name || '',
-        headers: {
-          'User-Agent': http.DEFAULT_UA,
-          Referer: ORIGIN + '/',
-          Origin: ORIGIN,
-        },
+        headers: Object.assign({}, STREAM_HEADERS),
       });
     });
     return out;
@@ -148,5 +156,6 @@ module.exports = {
   _test: {
     decode: decode,
     heightFromUrl: heightFromUrl,
+    verifyEntry: verifyEntry,
   },
 };

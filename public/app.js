@@ -16,7 +16,6 @@ const PROVIDERS = [
   { id: 'bingr', name: 'Bingr', mark: 'BG', tags: ['1080p', 'Multi-Audio', 'Stream', 'Fast'] },
   { id: 'atlantic', name: 'Atlantic', mark: 'AT', tags: ['1080p', 'Multi-Audio', 'Stream', 'Fast'] },
   { id: 'bikiniflix', name: 'BikiniFlix', mark: 'BF', tags: ['4K', '1080p', 'Stream', 'Fast'] },
-  { id: 'lemovie', name: 'LEMovie', mark: 'LE', tags: ['1080p', 'Multi-Audio', 'Stream', 'Fast'] },
   { id: 'punkflix', name: 'Punkflix', mark: 'PF', tags: ['4K', '1080p', 'Multi-Audio', 'Stream', 'Very Fast'] },
   { id: 'bollyflix', name: 'BollyFlix', mark: 'BL', tags: ['1080p', 'Multi-Audio', 'Download', 'Slow'] },
 ];
@@ -52,7 +51,7 @@ const LANGS = ['Multi', 'Original'].concat(
 );
 
 const QUALITY_KEYS = ['2160', '1440', '1080', '720', 'auto', 'unknown'];
-const RECOMMENDED_IDS = ['hdhub', 'vidrift', 'vegamovies', 'vidrock', 'animeworld', 'toonix', 'bikiniflix', 'lemovie', 'play4u', 'vidlink', 'punkflix', 'moviebox', 'bingr'];
+const RECOMMENDED_IDS = ['hdhub', 'vidrift', 'vegamovies', 'vidrock', 'animeworld', 'toonix', 'bikiniflix', 'play4u', 'vidlink', 'punkflix', 'moviebox', 'bingr'];
 const QUALITIES = [
   { id: '2160', name: '4K/2160p', mark: '4K', meta: '2160p and above' },
   { id: '1440', name: '2K/1440p', mark: '2K', meta: '1440p' },

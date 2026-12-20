@@ -1,5 +1,7 @@
 'use strict';
 
+const nodeHttp = require('http');
+const nodeHttps = require('https');
 const http = require('./http');
 const finalize = require('./finalize');
 const util = require('./util');
@@ -127,6 +129,175 @@ function firstVariant(text, base) {
   return '';
 }
 
+function firstSegmentUrl(text, base) {
+  const lines = String(text || '').split(/\r?\n/);
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i].trim();
+    if (line && line.charAt(0) !== '#') return util.resolveUrl(base, line);
+  }
+  return '';
+}
+
+function asciiAt(bytes, offset, text) {
+  if (!bytes || bytes.length < offset + text.length) return false;
+  for (let i = 0; i < text.length; i += 1) {
+    if (bytes[offset + i] !== text.charCodeAt(i)) return false;
+  }
+  return true;
+}
+
+const WRAPPED_KINDS = new Set(['png', 'jpeg', 'gif', 'webp', 'html', 'json']);
+
+// Leading-byte container check; '' means unknown.
+function mediaKind(bytes) {
+  if (!bytes || !bytes.length) return '';
+  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return 'png';
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'jpeg';
+  if (asciiAt(bytes, 0, 'GIF8')) return 'gif';
+  if (asciiAt(bytes, 0, 'RIFF') && asciiAt(bytes, 8, 'WEBP')) return 'webp';
+  if (bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) return 'mkv';
+  if (bytes[0] === 0x47 && (bytes.length < 189 || bytes[188] === 0x47)) return 'ts';
+  if (asciiAt(bytes, 0, 'ID3')) return 'ts';
+  if (bytes[0] === 0xff && (bytes[1] === 0xf1 || bytes[1] === 0xf9)) return 'ts';
+  if (asciiAt(bytes, 4, 'ftyp') || asciiAt(bytes, 4, 'styp') || asciiAt(bytes, 4, 'moof') ||
+      asciiAt(bytes, 4, 'sidx') || asciiAt(bytes, 4, 'moov') || asciiAt(bytes, 4, 'mdat')) return 'mp4';
+  const head = new TextDecoder().decode(bytes.subarray(0, 64)).trimStart().toLowerCase();
+  if (head.indexOf('<') === 0) return 'html';
+  if (head.indexOf('{') === 0 || head.indexOf('[') === 0) return 'json';
+  return '';
+}
+
+// Some servers send bare-LF headers the strict fetch parser rejects; this follows
+// redirects with a lenient parser so the payload can still be classified.
+function lenientFetch(url, headers, deadlineMs, timeoutMs, hops) {
+  return new Promise(function (resolve) {
+    const remaining = deadlineMs ? deadlineMs - Date.now() : timeoutMs;
+    if (hops < 0 || remaining <= 0 || !/^https?:\/\//i.test(url) || http.blockedUrl(url)) {
+      resolve(null);
+      return;
+    }
+    const lib = url.indexOf('https:') === 0 ? nodeHttps : nodeHttp;
+    let settled = false;
+    const finish = function (value) {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+    const req = lib.request(url, {
+      method: 'GET',
+      insecureHTTPParser: true,
+      timeout: Math.min(timeoutMs, remaining),
+      headers: Object.assign({}, headers || {}, { Range: 'bytes=0-1023' }),
+    }, function (res) {
+      const location = res.headers && res.headers.location;
+      if (res.statusCode >= 300 && res.statusCode < 400 && location && hops > 0) {
+        res.resume();
+        let next = '';
+        try { next = new URL(location, url).toString(); } catch (error) { next = ''; }
+        if (!next) { finish(null); return; }
+        lenientFetch(next, headers, deadlineMs, timeoutMs, hops - 1).then(finish);
+        return;
+      }
+      const chunks = [];
+      let total = 0;
+      const done = function () {
+        finish({
+          status: res.statusCode,
+          url: url,
+          headers: res.headers || {},
+          bytes: Buffer.concat(chunks).subarray(0, 1024),
+        });
+      };
+      res.on('data', function (chunk) {
+        chunks.push(chunk);
+        total += chunk.length;
+        if (total >= 1024) { res.destroy(); done(); }
+      });
+      res.on('end', done);
+      res.on('close', done);
+      res.on('error', function () { finish(null); });
+    });
+    req.on('timeout', function () { req.destroy(new Error('timeout')); });
+    req.on('error', function () { finish(null); });
+    req.end();
+  });
+}
+
+// Byte-range probe of a media URL: true = playable container, false = wrapper/page, null = unknown.
+async function probeMedia(client, url, headers, options) {
+  const opts = options || {};
+  const net = client || http;
+  const timeoutMs = opts.timeoutMs || 3000;
+  const res = await net.request(url, {
+    timeoutMs: timeoutMs,
+    deadline: opts.deadline,
+    maxBytes: 2048,
+    truncate: true,
+    binary: true,
+    headers: Object.assign({}, headers || {}, { Range: 'bytes=0-1023' }),
+  });
+  let status = (res && res.status) || 0;
+  let bytes = (res && res.bytes) || null;
+  let finalUrl = (res && res.url) || url;
+  const reason = String((res && res.error) || '');
+  const canRetry = !status && !/timeout|deadline|abort|blocked/i.test(reason) &&
+    !(opts.deadline && Date.now() >= opts.deadline);
+  if (canRetry) {
+    const fallback = await lenientFetch(url, headers, opts.deadline || (Date.now() + timeoutMs), timeoutMs, 4);
+    if (fallback && fallback.status && fallback.status < 400 && fallback.bytes && fallback.bytes.length) {
+      status = fallback.status;
+      bytes = fallback.bytes;
+      finalUrl = fallback.url;
+    }
+  }
+  if (!status || status >= 400 || !bytes || !bytes.length) {
+    return { state: null, kind: '', status: status, url: finalUrl };
+  }
+  const kind = mediaKind(bytes);
+  let state = null;
+  if (WRAPPED_KINDS.has(kind)) state = false;
+  else if (kind) state = true;
+  return { state: state, kind: kind, status: status, url: finalUrl };
+}
+
+// Follows an HLS playlist chain to its first fragment and checks the bytes.
+async function verifyPlayable(client, url, headers, options) {
+  const opts = options || {};
+  const net = client || http;
+  const reqOpts = {
+    timeoutMs: opts.timeoutMs || 2500,
+    deadline: opts.deadline,
+    maxBytes: 2097152,
+    headers: headers || {},
+  };
+  let text = String(opts.text || '');
+  if (!text) {
+    try { text = await net.getText(url, reqOpts); } catch (error) { return null; }
+  }
+  if (!text || text.trimStart().indexOf('#EXTM3U') !== 0) return null;
+  let mediaText = text;
+  let mediaUrl = url;
+  const variant = firstVariant(text, url);
+  if (variant) {
+    mediaUrl = variant;
+    try {
+      // Only the leading fragment is needed; long media playlists are cut short.
+      mediaText = await net.getText(variant, Object.assign({}, reqOpts, { maxBytes: 16384, truncate: true }));
+    } catch (error) { return null; }
+    if (!mediaText || mediaText.trimStart().indexOf('#EXTM3U') !== 0) return null;
+  }
+  if (mediaText.indexOf('#EXT-X-STREAM-INF') >= 0) return null;
+  const mapMatch = mediaText.match(/#EXT-X-MAP:URI="([^"]+)"/i);
+  const mapUrl = mapMatch ? util.resolveUrl(mediaUrl, mapMatch[1]) : '';
+  const target = firstSegmentUrl(mediaText, mediaUrl) || mapUrl;
+  if (!target) return null;
+  const probe = await probeMedia(net, target, headers, {
+    timeoutMs: opts.segmentTimeoutMs || opts.timeoutMs || 2500,
+    deadline: opts.deadline,
+  });
+  return probe.state;
+}
+
 async function probeStream(stream, ctx) {
   const s = (ctx && ctx.settings) || {};
   const wantQuality = s.probeQuality === true &&
@@ -194,4 +365,7 @@ module.exports = {
   filterStreams: filterStreams,
   firstVariant: firstVariant,
   probeStream: probeStream,
+  mediaKind: mediaKind,
+  probeMedia: probeMedia,
+  verifyPlayable: verifyPlayable,
 };
