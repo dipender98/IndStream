@@ -5,7 +5,7 @@ const util = require('../util');
 const tmdb = require('../tmdb');
 const streamProbe = require('../probe');
 
-const BASES = ['https://new1.bollyflix.tours', 'https://bollyflix.deal'];
+const BASES = ['https://new.bollyflix.ng'];
 const FLOOR = 720;
 const GATEWAY_RE = /(fastdlserver|gdflix|hubcloud|hubdrive|hubcdn|gdshine|pixeldrain|workers\.dev|fxlinks)/i;
 const DIRECT_RE = /(busycdn\.instadl|instadl\.|drivebot\.sbs|\.(mkv|mp4|m3u8)([?#]|$))/i;

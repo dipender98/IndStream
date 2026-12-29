@@ -1196,7 +1196,7 @@ test('captionsOf resolves relative urls against the base', function () {
   const root = { captions: [{ lang: 'en', name: 'English', url: '/api/proxy/video?url=enc' }] };
   const out = netmirror._test.captionsOf(root);
   assert.strictEqual(out.length, 1);
-  assert.strictEqual(out[0].url, 'https://net78.cc/api/proxy/video?url=enc');
+  assert.strictEqual(out[0].url, 'https://net11.cc/api/proxy/video?url=enc');
   assert.strictEqual(out[0].lang, 'en');
 });
 test('dubLabel maps dub suffixes to canonical languages', function () {

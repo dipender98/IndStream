@@ -4,7 +4,7 @@ const http = require('../http');
 const util = require('../util');
 const tmdb = require('../tmdb');
 
-const BASE = 'https://net78.cc';
+const BASE = 'https://net11.cc';
 const PLAY_REFERER = 'https://videodownloader.site/';
 const INDIAN_DUBS = ['Hindi', 'Tamil', 'Telugu', 'Malayalam', 'Kannada', 'Bengali', 'Punjabi', 'Gujarati', 'Marathi', 'Urdu'];
 const MIN_HEIGHT = 720;
