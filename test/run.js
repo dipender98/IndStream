@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('assert');
+const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -29,9 +30,9 @@ const hianime = require('../src/indstream/providers/hianime');
 const animeworld = require('../src/indstream/providers/animeworld');
 const play4u = require('../src/indstream/providers/play4u');
 const bingr = require('../src/indstream/providers/bingr');
-const atlantic = require('../src/indstream/providers/atlantic');
 const bikiniflix = require('../src/indstream/providers/bikiniflix');
 const punkflix = require('../src/indstream/providers/punkflix');
+const vidnext = require('../src/indstream/providers/vidnext');
 const bollyflix = require('../src/indstream/providers/bollyflix');
 const vidrock = require('../src/indstream/providers/vidrock');
 const toonix = require('../src/indstream/providers/toonix');
@@ -1526,46 +1527,6 @@ test('bingr watchUrl builds movie and episode pages', function () {
   assert.strictEqual(bingr._test.watchUrl('tv', 1399, 1, 2), 'https://bingr.st/watch/tv/1399/1/2');
 });
 
-section('atlantic');
-test('atlantic trackUrl builds movie and episode endpoints', function () {
-  assert.strictEqual(atlantic._test.trackUrl('movie', '19995', 0, 0), 'https://stream.hls.lol/mbox?tmdbId=19995&type=movie');
-  assert.strictEqual(atlantic._test.trackUrl('tv', '1399', 1, 2), 'https://stream.hls.lol/mbox?tmdbId=1399&type=tv&seasonId=1&episodeId=2');
-});
-test('atlantic heightOf parses quality strings', function () {
-  assert.strictEqual(atlantic._test.heightOf('1080p'), 1080);
-  assert.strictEqual(atlantic._test.heightOf('720p'), 720);
-  assert.strictEqual(atlantic._test.heightOf('480p'), 480);
-  assert.strictEqual(atlantic._test.heightOf('360p'), 360);
-  assert.strictEqual(atlantic._test.heightOf(''), 0);
-});
-test('atlantic omits Referer on resolved streams', async function () {
-  let apiHeaders = null;
-  const ctx = {
-    type: 'movie',
-    tmdbId: '27205',
-    deadline: Date.now() + 5000,
-    timeoutMs: 5000,
-    log: function () {},
-    http: {
-      getJson: async function (url, opts) {
-        apiHeaders = opts && opts.headers;
-        return { tracks: [
-          { url: 'https://cdn.example.com/1080.mp4?sign=x', quality: '1080p', lang: 'Original' },
-          { url: 'https://cdn.example.com/480.mp4?sign=y', quality: '480p', lang: 'Original' },
-        ] };
-      },
-    },
-  };
-  const streams = await atlantic.resolve(ctx);
-  assert.strictEqual(streams.length, 1);
-  assert.strictEqual(streams[0].height, 1080);
-  assert.ok(apiHeaders && apiHeaders.Referer, 'api call keeps its Referer');
-  const streamHeaders = streams[0].headers || {};
-  assert.ok(!Object.keys(streamHeaders).some(function (key) {
-    return /^(referer|origin)$/i.test(key);
-  }), 'stream headers must not carry Referer/Origin');
-});
-
 section('bikiniflix');
 test('bikiniAsset resolves the asset url and captions', function () {
   const json = JSON.stringify({
@@ -1804,6 +1765,33 @@ test('punkflix subtitleTracks keeps signed subtitle uris intact', function () {
   assert.strictEqual(subs.length, 1);
   assert.strictEqual(subs[0].url, 'https://media.example.com/s/abc/subs_en.m3u8?token=tok');
   assert.strictEqual(subs[0].lang, 'en');
+});
+
+section('vidnext');
+test('vidnext page paths are tmdb keyed', function () {
+  assert.strictEqual(vidnext._test.pagePath('movie', '19995', 0, 0), '/movie/19995');
+  assert.strictEqual(vidnext._test.pagePath('tv', '1399', 1, 2), '/tv/1399/1/2');
+});
+test('vidnext extracts the play pass and bundle src', function () {
+  const html = '<html><head><meta name="vp" content="abc123,1798755591" />' +
+    '<script type="module" crossorigin src="/assets/index-deadbeef.js"></script></head></html>';
+  assert.strictEqual(vidnext._test.extractPass(html), 'abc123,1798755591');
+  assert.strictEqual(vidnext._test.extractBundleSrc(html), 'https://vidnext.pro/assets/index-deadbeef.js');
+  assert.strictEqual(vidnext._test.extractPass('<html></html>'), '');
+});
+test('vidnext decryptLink reverses the gcm envelope', function () {
+  const keyHex = '79f8dd4e6917a0b9de2574f99db9d06ccbc18d2b7dc1bf1f3ca91c056987b4cf';
+  const key = Buffer.from(keyHex, 'hex');
+  const iv = crypto.randomBytes(12);
+  const plain = 'https://cdn.example.com/hls2/x/master.m3u8?t=tok&e=43200';
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const encrypted = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
+  const payload = Buffer.concat([iv, encrypted, cipher.getAuthTag()]).toString('base64url');
+  assert.strictEqual(vidnext._test.decryptLink(payload, keyHex), plain);
+});
+test('vidnext decryptLink rejects short payloads', function () {
+  assert.strictEqual(vidnext._test.decryptLink('', '00'), '');
+  assert.strictEqual(vidnext._test.decryptLink('AAAA', '00'), '');
 });
 
 section('vidlink');
@@ -2341,7 +2329,7 @@ test('registry contract', function () {
   const ids = {};
   assert.deepStrictEqual(
     providers.PROVIDERS.map(function (provider) { return provider.id; }),
-    ['hdhub', 'vidrift', 'moviebox', 'hub4k', 'netmirror', 'vegamovies', 'vidlink', 'moviesdrive', 'allanime', 'hianime', 'animeworld', 'vidrock', 'toonix', 'play4u', 'bingr', 'atlantic', 'bikiniflix', 'punkflix', 'bollyflix']
+    ['hdhub', 'vidrift', 'moviebox', 'hub4k', 'netmirror', 'vegamovies', 'vidlink', 'moviesdrive', 'allanime', 'hianime', 'animeworld', 'vidrock', 'toonix', 'play4u', 'bingr', 'bikiniflix', 'punkflix', 'vidnext', 'bollyflix']
   );
   providers.PROVIDERS.forEach(function (provider) {
     assert.ok(provider.id, 'missing id');
