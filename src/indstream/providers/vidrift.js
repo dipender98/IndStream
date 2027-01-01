@@ -67,7 +67,41 @@ module.exports = {
     const token = String(meta.playbackToken || '');
     const parent = String(meta.parent || '');
 
-    if (token) {
+    // The embed now leads with a direct master; prefer it over the source ladder.
+    const bigbang = bigbangUrls(meta);
+    for (let bi = 0; bi < bigbang.length && !out.length; bi += 1) {
+      const masterMs = Math.max(600, Math.min(bounded(), 4000));
+      let master = '';
+      try {
+        master = await fetchText(bigbang[bi], {
+          timeoutMs: masterMs,
+          deadline: deadline,
+          headers: { Accept: '*/*', Referer: BASE + '/' },
+        });
+      } catch (error) {
+        master = '';
+      }
+      if (!master || String(master).trimStart().indexOf('#EXTM3U') !== 0) continue;
+      const parsed = util.parseHlsMaster(master);
+      const height = Number(parsed.height) || 0;
+      if (util.isKnownBelowFloor(height, 720)) continue;
+      const stream = {
+        provider: module.exports.name,
+        url: bigbang[bi],
+        type: 'hls',
+        quality: util.qualityLabel(height),
+        height: height,
+        language: (parsed.languages || []).join(', '),
+        server: 'BigBang',
+        size: '',
+        title: '',
+      };
+      const subs = subtitleTracks(master, bigbang[bi]);
+      if (subs.length) stream.subtitles = subs;
+      seen[stream.url] = true;
+      out.push(stream);
+    }
+    if (token && !out.length) {
       const sourcePath = type === 'movie'
         ? 'movie/' + ctx.tmdbId
         : 'tv/' + ctx.tmdbId + '/' + season + '/' + episode;
@@ -177,6 +211,38 @@ function balancedObject(text, start) {
     }
   }
   return '';
+}
+
+function bigbangUrls(meta) {
+  const out = [];
+  const seen = {};
+  ['bigbangUrl', 'bigbangFallback', 'bigbangLast'].forEach(function (key) {
+    const url = String((meta && meta[key]) || '').trim();
+    if (!url || url.indexOf('http') !== 0 || !/\.m3u8(?:[?#]|$)/i.test(url) || seen[url]) return;
+    seen[url] = true;
+    out.push(url);
+  });
+  return out;
+}
+
+function subtitleTracks(text, masterUrl) {
+  const out = [];
+  const seen = {};
+  const re = /#EXT-X-MEDIA:([^\n\r]+)/gi;
+  let match;
+  while ((match = re.exec(String(text || '')))) {
+    const attrs = match[1];
+    if (!/TYPE=SUBTITLES/i.test(attrs)) continue;
+    const name = (attrs.match(/NAME="?([^",]+)"?/i) || [])[1] || '';
+    const lang = (attrs.match(/LANGUAGE="?([^",]+)"?/i) || [])[1] || '';
+    const uri = (attrs.match(/URI="?([^",]+)"?/i) || [])[1] || '';
+    if (!uri) continue;
+    const url = util.resolveUrl(masterUrl, uri.replace(/&amp;/gi, '&'));
+    if (!/^https?:\/\//i.test(url) || seen[url]) continue;
+    seen[url] = true;
+    out.push({ url: url, lang: lang, label: name || lang });
+  }
+  return out;
 }
 
 function serverLabelOf(name) {
@@ -290,4 +356,6 @@ module.exports._test = {
   sourceStreams: sourceStreams,
   vidriftStreams: vidriftStreams,
   vidriftLabel: vidriftLabel,
+  bigbangUrls: bigbangUrls,
+  subtitleTracks: subtitleTracks,
 };

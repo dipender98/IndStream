@@ -18,6 +18,7 @@ const PROVIDERS = [
   { id: 'punkflix', name: 'Punkflix', mark: 'PF', tags: ['4K', '1080p', 'Multi-Audio', 'Stream', 'Very Fast'] },
   { id: 'vidnext', name: 'VidNext', mark: 'VN', tags: ['1080p', 'Stream', 'Very Fast'] },
   { id: 'bollyflix', name: 'BollyFlix', mark: 'BL', tags: ['1080p', 'Multi-Audio', 'Download', 'Slow'] },
+  { id: 'insertunit', name: 'InsertUnit', mark: 'IU', tags: ['720p', 'Stream', 'Fast'] },
 ];
 
 const QUALITY_TAGS = ['4K', '1080p', '720p'];

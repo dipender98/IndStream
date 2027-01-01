@@ -75,6 +75,9 @@ function rankHits(hits, title, year) {
   const tokens = String(title || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').trim().split(/\s+/).filter(Boolean);
   return (hits || []).map(function (hit) {
     const haystack = (hit.title + ' ' + hit.url).toLowerCase();
+    // A post slug with a different release year is a different title.
+    const declaredYear = (haystack.match(/\b(?:19|20)\d{2}\b/) || [])[0] || '';
+    if (year && declaredYear && declaredYear !== String(year)) return { hit: hit, score: -1 };
     const tokenHits = tokens.filter(function (tok) { return tok.length > 2 && haystack.indexOf(tok) >= 0; }).length;
     const score = (tokens.length ? tokenHits / tokens.length : 0) + (year && haystack.indexOf(String(year)) >= 0 ? 0.25 : 0);
     return { hit: hit, score: score };
@@ -163,6 +166,7 @@ function isNoiseGdflix(url) {
 }
 
 function isFileEntry(url) {
+  if (pixeldrainDirect(url)) return true;
   if (/gdflix/i.test(url)) return !isNoiseGdflix(url);
   return DIRECT_RE.test(url);
 }
@@ -503,6 +507,7 @@ module.exports = {
     redirectTargetOf: redirectTargetOf,
     pixeldrainDirect: pixeldrainDirect,
     isNoiseGdflix: isNoiseGdflix,
+    isFileEntry: isFileEntry,
     pickFinal: pickFinal,
     firstFinal: firstFinal,
   },

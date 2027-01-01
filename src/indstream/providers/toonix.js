@@ -42,18 +42,24 @@ module.exports = {
     const opts = { timeoutMs: Math.min(Number(ctx.timeoutMs) || 8000, 8000), deadline: deadline, headers: HEADERS };
     const alive = function () { return !deadline || Date.now() < deadline; };
 
+    // The query search endpoint is challenge-gated; the full listings are not.
+    let cards = [];
+    const listingPaths = movie ? ['/movies', '/search'] : ['/search', '/movies'];
+    for (let pi = 0; pi < listingPaths.length && !cards.length; pi += 1) {
+      if (!alive()) break;
+      let listingHtml = '';
+      try {
+        listingHtml = await net.getText(BASE + listingPaths[pi], opts);
+      } catch (error) {
+        listingHtml = '';
+      }
+      if (listingHtml) cards = parseSearch(listingHtml);
+    }
     let hit = null;
     const queries = searchQueries(titles);
     for (let qi = 0; qi < queries.length && !hit; qi += 1) {
       if (!alive()) break;
-      const query = queries[qi];
-      let searchHtml = '';
-      try {
-        searchHtml = await net.getText(BASE + '/search?q=' + encodeURIComponent(query), opts);
-      } catch (error) {
-        searchHtml = '';
-      }
-      hit = pickCard(parseSearch(searchHtml), query, movie);
+      hit = pickCard(cards, queries[qi], movie);
     }
     if (!hit || !alive()) return [];
 
@@ -122,17 +128,22 @@ function scoreTitle(wanted, candidate) {
 }
 
 function pickCard(cards, title, movie) {
-  const list = Array.isArray(cards) ? cards.filter(function (card) {
-    return card && card.movie === !!movie;
-  }) : [];
+  const all = Array.isArray(cards) ? cards.filter(Boolean) : [];
+  const typed = all.filter(function (card) { return card.movie === !!movie; });
   let best = null;
   let bestScore = -1;
-  for (let i = 0; i < list.length; i += 1) {
-    const card = list[i];
-    const score = scoreTitle(title, card.title);
-    if (score > bestScore) { bestScore = score; best = card; }
+  for (let i = 0; i < typed.length; i += 1) {
+    const score = scoreTitle(title, typed[i].title);
+    if (score > bestScore) { bestScore = score; best = typed[i]; }
   }
-  return bestScore >= 0.55 ? best : null;
+  if (bestScore >= 0.55) return best;
+  best = null;
+  bestScore = -1;
+  for (let i = 0; i < all.length; i += 1) {
+    const score = scoreTitle(title, all[i].title);
+    if (score > bestScore) { bestScore = score; best = all[i]; }
+  }
+  return bestScore >= 0.7 ? best : null;
 }
 
 function simpleTitle(value) {
@@ -268,18 +279,20 @@ async function extract(net, html, title, deadline) {
       }
       continue;
     }
-    if (src) {
+    const versions = Array.isArray(server.versions) ? server.versions : [];
+    if (versions.length) {
+      // The server src duplicates the first version when versions exist.
+      for (let v = 0; v < versions.length; v += 1) {
+        const ver = versions[v] || {};
+        const vsrc = String(ver.src || '').trim();
+        if (!vsrc) continue;
+        const url = vsrc.indexOf('http') === 0 ? vsrc : util.resolveUrl(BASE + '/', vsrc);
+        const label = String(ver.label || '');
+        add(url, label, qualityFromLabel(label, url), labelOfKey(key));
+      }
+    } else if (src) {
       const url = src.indexOf('http') === 0 ? src : util.resolveUrl(BASE + '/', src);
       add(url, '', 0, labelOfKey(key));
-    }
-    const versions = Array.isArray(server.versions) ? server.versions : [];
-    for (let v = 0; v < versions.length; v += 1) {
-      const ver = versions[v] || {};
-      const vsrc = String(ver.src || '').trim();
-      if (!vsrc) continue;
-      const url = vsrc.indexOf('http') === 0 ? vsrc : util.resolveUrl(BASE + '/', vsrc);
-      const label = String(ver.label || '');
-      add(url, label, qualityFromLabel(label, url), labelOfKey(key));
     }
   }
 

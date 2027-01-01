@@ -19,9 +19,10 @@ const bikiniflix = require('./bikiniflix');
 const punkflix = require('./punkflix');
 const vidnext = require('./vidnext');
 const bollyflix = require('./bollyflix');
+const insertunit = require('./insertunit');
 
 // Independent providers; the racer runs them concurrently.
-const PROVIDERS = [hdhub, vidrift, moviebox, hub4k, netmirror, vegamovies, vidlink, moviesdrive, allanime, hianime, animeworld, vidrock, toonix, play4u, bingr, bikiniflix, punkflix, vidnext, bollyflix];
+const PROVIDERS = [hdhub, vidrift, moviebox, hub4k, netmirror, vegamovies, vidlink, moviesdrive, allanime, hianime, animeworld, vidrock, toonix, play4u, bingr, bikiniflix, punkflix, vidnext, bollyflix, insertunit];
 
 const BY_ID = {};
 PROVIDERS.forEach(function (provider) {

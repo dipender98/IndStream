@@ -4,10 +4,10 @@ const http = require('../http');
 const util = require('../util');
 const tmdb = require('../tmdb');
 
-const CATALOG = 'https://watchanimeworld.one';
+const CATALOGS = ['https://animesalt.cx', 'https://watchanimeworld.one'];
 const PLAYER = 'https://play.zephyrix.org';
-const CATALOG_REFERER = CATALOG + '/';
-const PLAYER_REFERER = PLAYER + '/';
+const RAVOK = 'https://ravok.buzz';
+let activeCatalog = CATALOGS[0];
 const HEADERS = { 'User-Agent': http.DEFAULT_UA, Accept: 'application/json, text/plain, */*' };
 
 const EPISODE_RE = /\/episode\/[a-z0-9-]+?-(\d+)x(\d+)\//i;
@@ -15,6 +15,7 @@ const CARD_RE = /<article class="post[^"]*"([\s\S]*?)<\/article>/gi;
 const CARD_TITLE_RE = /<h2 class="entry-title"[^>]*>([\s\S]*?)<\/h2>/i;
 const CARD_LINK_RE = /href="([^"]+)"[^>]*class="lnk-blk"/i;
 const PLAYER_ID_RE = /play\.zephyrix\.org\/video\/([A-Za-z0-9]+)/i;
+const RAVOK_ID_RE = /ravok\.[a-z]+\/video\/([A-Za-z0-9]+)/i;
 
 module.exports = {
   id: 'animeworld',
@@ -47,11 +48,12 @@ module.exports = {
     }
 
     const deadline = Number(ctx.deadline) || 0;
+    let catalog = activeCatalog;
     const opts = function (ms, referer) {
       return {
         timeoutMs: Math.min(ms, Number(ctx.timeoutMs) || ms),
         deadline: deadline,
-        headers: Object.assign({}, HEADERS, { Referer: referer || CATALOG_REFERER }),
+        headers: Object.assign({}, HEADERS, { Referer: referer || catalog + '/' }),
       };
     };
     const alive = function (reserve) {
@@ -61,17 +63,26 @@ module.exports = {
     const movie = ctx.type === 'movie';
     let card = null;
     const queries = searchQueries(titles);
+    const catalogOrder = [activeCatalog].concat(CATALOGS.filter(function (c) { return c !== activeCatalog; }));
     for (let qi = 0; qi < queries.length && !card; qi += 1) {
       if (!alive()) break;
       const query = queries[qi];
-      let searchHtml = '';
-      try {
-        searchHtml = await net.getText(searchUrl(query), opts(5000));
-      } catch (error) {
-        searchHtml = '';
-      }
       const wanted = titles.indexOf(query) >= 0 ? titles : titles.concat(query);
-      card = pickAnimeCard(parseAnimeCards(searchHtml), wanted, meta && meta.year, movie);
+      for (let ci = 0; ci < catalogOrder.length && !card; ci += 1) {
+        if (!alive()) break;
+        catalog = catalogOrder[ci];
+        let searchHtml = '';
+        try {
+          searchHtml = await net.getText(searchUrl(query, catalog), opts(5000));
+        } catch (error) {
+          searchHtml = '';
+        }
+        card = pickAnimeCard(parseAnimeCards(searchHtml, catalog), wanted, meta && meta.year, movie);
+        if (card) {
+          activeCatalog = catalog;
+          catalog = originOf(card.url) || catalog;
+        }
+      }
     }
     if (!card || !alive()) return [];
 
@@ -85,7 +96,7 @@ module.exports = {
       const episode = Math.max(1, Number(ctx.episode) || 1);
       const postId = animePostId(seriesHtml);
       const episodeUrl = postId
-        ? await findAnimeEpisode(net, seriesHtml, postId, season, episode, opts(4000))
+        ? await findAnimeEpisode(net, seriesHtml, postId, season, episode, opts(4000), catalog)
         : '';
       if (!episodeUrl || !alive()) return [];
       pageUrl = episodeUrl;
@@ -95,12 +106,22 @@ module.exports = {
       if (epTag && (Number(epTag[1]) !== season || Number(epTag[2]) !== episode)) return [];
     }
 
+    let playerOrigin = PLAYER;
+    let masterUrl = '';
     const playerId = animePlayerId(pageHtml);
-    if (!playerId || !alive()) return [];
-    const masterUrl = await playerStream(net, playerId, opts(5000));
+    if (playerId && alive()) {
+      masterUrl = await playerStream(net, PLAYER, playerId, catalog + '/', opts(5000));
+    }
+    if (!masterUrl && alive()) {
+      const ravokId = animeRavokId(pageHtml);
+      if (ravokId) {
+        playerOrigin = RAVOK;
+        masterUrl = await playerStream(net, RAVOK, ravokId, RAVOK + '/', opts(5000));
+      }
+    }
     if (!masterUrl || !alive()) return [];
 
-    const manifest = await net.getText(masterUrl, opts(4000, PLAYER_REFERER));
+    const manifest = await net.getText(masterUrl, opts(4000, playerOrigin + '/'));
     const info = masterInfo(manifest, masterUrl);
     if (!info.height || info.height < 720) return [];
 
@@ -115,7 +136,7 @@ module.exports = {
       size: '',
       title: '',
       releaseText: '',
-      headers: { Referer: PLAYER_REFERER, 'User-Agent': http.DEFAULT_UA },
+      headers: { Referer: playerOrigin + '/', 'User-Agent': http.DEFAULT_UA },
       subtitles: info.subtitles,
     }];
     ctx.log('animeworld: ' + out.length + ' streams');
@@ -123,8 +144,16 @@ module.exports = {
   },
 };
 
-function searchUrl(title) {
-  return CATALOG + '/?s=' + encodeURIComponent(String(title || ''));
+function searchUrl(title, catalog) {
+  return (catalog || activeCatalog) + '/?s=' + encodeURIComponent(String(title || ''));
+}
+
+function originOf(url) {
+  try {
+    return new URL(String(url || '')).origin;
+  } catch (error) {
+    return '';
+  }
 }
 
 function simpleTitle(value) {
@@ -141,21 +170,22 @@ function searchQueries(titles) {
   return out;
 }
 
-function seasonUrl(postId, season) {
-  return CATALOG + '/wp-admin/admin-ajax.php?action=action_select_season&season=' +
+function seasonUrl(postId, season, catalog) {
+  return (catalog || activeCatalog) + '/wp-admin/admin-ajax.php?action=action_select_season&season=' +
     Number(season) + '&post=' + encodeURIComponent(String(postId));
 }
 
-function playerUrl(playerId) {
-  return PLAYER + '/player/index.php?data=' + encodeURIComponent(String(playerId)) + '&do=getVideo';
+function playerUrl(playerId, origin) {
+  return (origin || PLAYER) + '/player/index.php?data=' + encodeURIComponent(String(playerId)) + '&do=getVideo';
 }
 
 function unescapeHtml(value) {
   return util.decodeEntities(String(value == null ? '' : value).replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
 }
 
-function parseAnimeCards(html) {
+function parseAnimeCards(html, catalog) {
   const source = String(html == null ? '' : html);
+  const base = (catalog || activeCatalog) + '/';
   const out = [];
   let match;
   CARD_RE.lastIndex = 0;
@@ -165,7 +195,7 @@ function parseAnimeCards(html) {
     const href = String((block.match(CARD_LINK_RE) || [])[1] || '').trim();
     const movie = href.indexOf('/movies/') >= 0;
     if (!title || !href || (!movie && href.indexOf('/series/') < 0)) continue;
-    out.push({ url: util.resolveUrl(CATALOG_REFERER, href), title: title, movie: movie });
+    out.push({ url: util.resolveUrl(base, href), title: title, movie: movie });
   }
   const seen = {};
   return out.filter(function (card) {
@@ -246,7 +276,7 @@ function pickEpisodeOf(links, season, episode) {
   return byNumber[0] || '';
 }
 
-async function findAnimeEpisode(net, seriesHtml, postId, season, episode, options) {
+async function findAnimeEpisode(net, seriesHtml, postId, season, episode, options, catalog) {
   if (episode <= 0) return '';
   const seasons = animeSeasonNumbers(seriesHtml);
   if (!seasons.length) return '';
@@ -259,7 +289,7 @@ async function findAnimeEpisode(net, seriesHtml, postId, season, episode, option
   const links = async function (seasonNumber) {
     if (seasons.indexOf(seasonNumber) < 0) return null;
     if (cache[seasonNumber]) return cache[seasonNumber];
-    const html = await net.getText(seasonUrl(postId, seasonNumber), options);
+    const html = await net.getText(seasonUrl(postId, seasonNumber, catalog), options);
     if (!html) return null;
     cache[seasonNumber] = animeEpisodeLinks(html);
     return cache[seasonNumber];
@@ -284,13 +314,17 @@ async function findAnimeEpisode(net, seriesHtml, postId, season, episode, option
     const list = await links(n);
     if (!list || !list.length) continue;
     const found = pickEpisodeOf(list, n, episode);
-    if (found) return util.resolveUrl(CATALOG_REFERER, found);
+    if (found) return util.resolveUrl((catalog || activeCatalog) + '/', found);
   }
   return '';
 }
 
 function animePlayerId(html) {
   return (String(html == null ? '' : html).match(PLAYER_ID_RE) || [])[1] || '';
+}
+
+function animeRavokId(html) {
+  return (String(html == null ? '' : html).match(RAVOK_ID_RE) || [])[1] || '';
 }
 
 function playerSource(text) {
@@ -351,19 +385,19 @@ function masterInfo(text, masterUrl) {
   return out;
 }
 
-async function playerStream(net, playerId, options) {
-  const res = await net.request(playerUrl(playerId), {
+async function playerStream(net, origin, playerId, referer, options) {
+  const res = await net.request(playerUrl(playerId, origin), {
     method: 'POST',
     timeoutMs: options.timeoutMs,
     deadline: options.deadline,
     signal: options.signal,
     headers: Object.assign({}, options.headers, {
       'Content-Type': 'application/x-www-form-urlencoded',
-      Origin: PLAYER,
-      Referer: CATALOG_REFERER,
+      Origin: origin,
+      Referer: referer,
       'X-Requested-With': 'XMLHttpRequest',
     }),
-    body: 'hash=' + encodeURIComponent(playerId) + '&r=' + encodeURIComponent(CATALOG_REFERER),
+    body: 'hash=' + encodeURIComponent(playerId) + '&r=' + encodeURIComponent(referer),
   });
   if (!res || !res.ok || !res.text) return '';
   return playerSource(res.text);
@@ -384,6 +418,7 @@ module.exports._test = {
   animeBucketGuess: animeBucketGuess,
   pickEpisodeOf: pickEpisodeOf,
   animePlayerId: animePlayerId,
+  animeRavokId: animeRavokId,
   playerSource: playerSource,
   masterInfo: masterInfo,
 };

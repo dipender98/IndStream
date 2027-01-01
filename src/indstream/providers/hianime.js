@@ -35,10 +35,7 @@ module.exports = {
       ctx.log('hianime: missing title, skipping');
       return [];
     }
-    if (ctx.type !== 'movie' && (Number(ctx.season) || 0) > 1) {
-      ctx.log('hianime: season mapping unavailable, skipping');
-      return [];
-    }
+    const seasonNum = ctx.type === 'movie' ? 0 : (Number(ctx.season) || 1);
 
     const deadline = Number(ctx.deadline) || 0;
     const opts = function (ms) {
@@ -49,15 +46,39 @@ module.exports = {
     };
 
     const searchHtml = await net.getText(BASE + '/search?keyword=' + encodeURIComponent(String(titles[0])) + '&page=1', opts(5000));
-    const anime = pickAnime(parseSearch(searchHtml), titles);
+    const rows = parseSearch(searchHtml);
+    let anime = null;
+    let absolute = false;
+    if (ctx.type !== 'movie' && seasonNum > 1) {
+      anime = pickAnimeSeasonEntry(rows, titles, seasonNum);
+      if (!anime) {
+        // Combined long-running entries number episodes absolutely.
+        anime = pickAnime(rows, titles);
+        absolute = !!anime;
+      }
+    } else {
+      anime = pickAnime(rows, titles);
+    }
     if (!anime || !alive()) return [];
 
     const listJson = await net.getJson(BASE + '/api/theme/episode/list/' + encodeURIComponent(anime.id.split('-').pop()), opts(4000));
     const episodes = parseEpisodeList(listJson && listJson.html);
     if (!episodes.length || !alive()) return [];
 
+    let epNumber = Math.max(1, Number(ctx.episode) || 1);
+    if (absolute) {
+      const tmdbId = ctx.tmdbId || (meta && meta.id);
+      let prior = 0;
+      for (let s = 1; s < seasonNum; s += 1) {
+        if (deadline && Date.now() >= deadline - 500) return [];
+        const count = await tmdb.seasonEpisodeCount(tmdbId, s, { deadline: deadline });
+        if (count == null) return [];
+        prior += count;
+      }
+      epNumber = prior + epNumber;
+    }
     const wanted = ctx.type === 'movie' ? episodes[0] : episodes.filter(function (ep) {
-      return Number(ep.number) === Math.max(1, Number(ctx.episode) || 1);
+      return Number(ep.number) === epNumber;
     })[0];
     if (!wanted || !alive()) return [];
 
@@ -117,6 +138,32 @@ function pickAnime(items, titles) {
       wanted.forEach(function (title) { score = Math.max(score, util.titleScore(title, name)); });
     });
     if (score > bestScore) {
+      bestScore = score;
+      best = item;
+    }
+  });
+  return bestScore >= 0.6 ? best : null;
+}
+
+// Seasons often live under their own titled entry with relative numbering.
+function pickAnimeSeasonEntry(items, titles, season) {
+  const list = Array.isArray(items) ? items : [];
+  const wanted = (titles || []).filter(Boolean).map(String);
+  const marker = new RegExp('(?:season|series)\\s*0*' + Number(season) + '\\b', 'i');
+  let best = null;
+  let bestScore = 0;
+  list.forEach(function (item) {
+    const names = [item.name, item.jname].filter(Boolean);
+    let score = 0;
+    names.forEach(function (name) {
+      const text = String(name);
+      if (!marker.test(text)) return;
+      const stripped = text.replace(marker, ' ').replace(/[-–—:]/g, ' ').replace(/\s+/g, ' ').trim();
+      wanted.forEach(function (title) {
+        score = Math.max(score, util.titleScore(title, stripped));
+      });
+    });
+    if (score > bestScore || (score === bestScore && score >= 0.6 && best && String(item.name || '').length < String(best.name || '').length)) {
       bestScore = score;
       best = item;
     }
@@ -330,6 +377,7 @@ async function resolveEmbed(net, server, options) {
 module.exports._test = {
   parseSearch: parseSearch,
   pickAnime: pickAnime,
+  pickAnimeSeasonEntry: pickAnimeSeasonEntry,
   parseEpisodeList: parseEpisodeList,
   parseServerItems: parseServerItems,
   pickServers: pickServers,

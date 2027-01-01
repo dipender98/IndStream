@@ -139,11 +139,8 @@ function createUserStore(options) {
     }
   }
 
-  function persist() {
-    if (!file) return writePromise;
-    if (writing) { pending = true; return writePromise; }
-    writing = true;
-    writePromise = fs.promises.mkdir(dir, { recursive: true })
+  function doWrite() {
+    return fs.promises.mkdir(dir, { recursive: true })
       .then(function () {
         const tmp = file + '.tmp';
         return fs.promises.writeFile(tmp, JSON.stringify(snapshot()), { mode: 0o600 })
@@ -153,13 +150,20 @@ function createUserStore(options) {
         if (warned) return;
         warned = true;
         console.warn('user settings: storage is not persistent');
-      })
-      .finally(function () {
-        writing = false;
-        if (!pending) return;
-        pending = false;
-        persist();
       });
+  }
+
+  function persist() {
+    if (!file) return writePromise;
+    if (writing) { pending = true; return writePromise; }
+    writing = true;
+    writePromise = doWrite().finally(function () {
+      writing = false;
+      if (!pending) return;
+      pending = false;
+      writePromise = persist();
+      return writePromise;
+    });
     return writePromise;
   }
 

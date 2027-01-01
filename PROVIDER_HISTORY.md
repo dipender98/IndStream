@@ -421,6 +421,101 @@ Shared change: `probe.js` gained `mediaKind` / `probeMedia` / `verifyPlayable` (
 | Bollyflix (`bollyflix`) download-worker finals | `speed-dl.*.workers.dev/...mkv` finals, Dune 2 / GOT / ST / Spirited | Workers 302 to an HTML landing page (200 `text/html`) whose bare-LF headers Node's strict fetch parser rejects outright; a lenient-parser fallback in `probeMedia` reads it and classifies HTML. Googleusercontent finals minted via the gateway redirector sometimes answer 400 empty (dead token, all header variants) and sometimes serve a real MKV (Spirited Away: 200 `video/mkv`). | `firstFinal` probes the picked final before returning it (HTML wrappers and HTTP-error finals are skipped, next mirror tried); the gateway crawl is capped at deadline-3.5 s and navigation noise paths (`/en/mirror/...`, tutorials, copyright, contact) are no longer crawled, leaving a 1.8 s probe reserve. Titles with only landing/400 finals now emit 0 instead of a dead link. |
 | Recommended set re-probe (12 providers, no lemovie) | Inception / Dune 2 / Spirited Away / GOT S1E1 / ST S1E1 / AOT S1E1, local dev server | All emitted VidRock segments TS; Toonix/AOT Server 2 fMP4; remaining emulator failures are upstream Google Drive 429 quota files (vegamovies GOT/AOT 720p GDrive, hdhub ST Auto GDrive x3) — other files from the same providers play. BikiniFlix timed out empty on Spirited/ST/AOT titles (availability, pre-existing). Unit suite: 259 passed / 0 failed. | No further drops; GDrive 429s are per-file upstream quota, recorded here. |
 
+## Local + Fly probes and repairs (2027-01-01, this machine + Fly ord)
+
+Baseline (8s budgets, Avatar/Dune 2/GOT S1E1/BB S1E1): punkflix 4/4 ~674 ms and
+play4u 4/4 ~907 ms (superfast baselines intact); vidrift/moviebox/hub4k/netmirror
+0/4; bollyflix 1/4. Anime set (Your Name/Spirited Away/AoT S1E1/Demon Slayer S1E1):
+allanime 0/4, hianime 2 streams (Demon Slayer only), animeworld 0/4 (instant:
+`watchanimeworld.one` DNS/connect-dead from here), toonix 0/4.
+
+| Provider | Endpoint / change | Result | Action |
+|---|---|---|---|
+| Vidrift (`vidrift`, repaired) | Embed meta now leads with `bigbangUrl/bigbangFallback/bigbangLast` (`orionStreams: null`, `evionUrl: ""`; source providers titan/lyra listed `off`). Provider never read the bigbang fields. | Page 200 with Sec-Fetch iframe headers (403/9 B without); bigbang master 200, 1920x1080, audio English+Hindi+Indonesian+Thai. Local probe 4/4. Fly: h1 fetch 403 "Embed this page in an iframe." but the provider's HTTP/2 path (`get2Text`) 200 in 202 ms and the bigbang master 200 in 272 ms from Fly ord. | BigBang masters emitted first (verified `#EXTM3U`, height/language/subtitles from the master), token ladder kept as fallback. Recommended stands. |
+| NetMirror (`netmirror`, repaired) | `net11.cc` dead from here (root 301 to a login intercept, API/watch 404, `/verify2` 403). `netmirror.flim` does not resolve (typo domain). `netmirror.film` serves the same watch-token flow: `/watch-tmdb/<id>` carries `data-et`, `/api/embed-tmdb` + `/api/variants-tmdb/movie/<id>` answer `ok:true` (Inception default is 480p-only upstream; Tamil/Telugu dubs listed). Sister repo's `/pv/` flow on net52.cc->net90.cc also answers (search exact for Inception) but the film flow reuses the existing dub fan-out. | Local probe 3/4 titles, 18 streams (Dune 2 upstream `mode:"none"`). Fly: watch page 200 with `data-et` in 394 ms. | Base `net11.cc` -> `netmirror.film`. Stays opt-in (not in Recommended; slow dub fan-out). |
+| Toonix (`toonix`, repaired) | `/search?q=` returns a Cloudflare 403; unfiltered listings `/movies` (930 cards) and `/search` (702 cards) return 200 and contain the probed titles. Separately the shared Chrome/131 UA is instantly 403'd while Chrome/140 returns 200 (curl A/B: 403/0.12 s vs 200/5.2 s, 2.68 MB). | Local probe 4/4, 11 streams (Server 1 HLS fragment-verified + hydrax Server 2). Fly: `/movies` 200 in 734 ms. | Listing-page search (sister-repo flow) + typed-then-any card pick + versions-only emission; global `DEFAULT_UA` bumped Chrome/131 -> Chrome/140. Recommended stands. |
+| AnimeWorld (`animeworld`, repaired) | `watchanimeworld.one` connect-dead from here (curl 000; DNS resolves to parking IPs). Sister repo lists `animesalt.cx` first: 301 -> `animesalt.pw` 200 with the same WP cards. Pages on the mirror carry `ravok.buzz/video/<id>` players (same `player/index.php?data=&do=getVideo` POST shape as zephyrix). | Local probe 4/4 (1 stream each, 1080p, multi-audio incl. Hindi; masters on `ravok.buzz/cdn/hls/...`). Fly: `animesalt.cx` search 200 in 733 ms. | Catalog fallback animesalt.cx -> watchanimeworld.one with the working catalog remembered and card-origin used for season AJAX; zephyrix player first, ravok fallback. Recommended stands. |
+| HiAnime (`hianime`, repaired + verified) | Season>1 was skipped entirely. The catalogue splits seasons into titled entries ("Attack on Titan Season 2", relative episodes 1-12) while long-runners may number absolutely. Local movies/TV work (dramahot CDN 403 from Fly stands from Dec evidence; unchanged). | Local probe 4/4 titles (7 streams, ~3.0 s avg); AoT S2E1 via the season entry now resolves (2 streams). Absolute fallback uses TMDB season episode counts (`tmdb.seasonEpisodeCount`). | Season-entry pick + relative numbering, absolute fallback. Stays opt-in (Fly dramahot block unchanged). |
+| Bollyflix (`bollyflix`, repaired) | Dune: Part Two post mirrors are pixeldrain-only; `isFileEntry` classified pixeldrain `/u/<id>` and `api/file/<id>` links as gateways (no video extension), so expansion ended with zero terminal files and nothing was probed. The pixeldrain file itself is playable (206 `video/matroska`, `probeMedia` true). Ranking also admitted the wrong-year sequel post (Dune: Part Three 2026 for Dune: Part Two 2024). | Local probe after fix: Dune 2 + GOT S1E1 resolve (Avatar/BB still 0 this session, downstream mirror variance as before). | Pixeldrain links are terminal file entries; rankHits rejects posts whose slug year differs from the requested year. Stays opt-in. |
+| MovieBox (`moviebox`, not repaired) | Web search/download/play all answer, but every rung is the 23 s/824 KB `macdn.aoneroom.com/other/` notice preview (`resolution: 0`) for all three Avatar subjects — correctly dropped by the existing guards. Mobile bootstrap works (api6 200) but mobile search (`subject-api/search/v2`) and detail (`subject-api/get`) return 406 "find no content" with current and updated client versions, with and without region-forward headers. (An earlier trace suggesting web search failure was a logging-wrapper arity bug in the probe script, not the provider.) | Local 0/4 (same preview-only state as 2026-12-29). Fly evidence from 2026-12-19 (live, 18 streams) is not re-verified here. | No code change. Re-probe from Fly before any Recommended decision; do not chase the preview rungs. |
+| 4KHDHub (`hub4k`, not repaired) | Search/post/gateway chain intact (`.one`/`.com` 301 -> `4khdhub.lol`; greenmotors rotator -> `hubcloud.mov/drive/<id>`), but finals are dead: workers.dev mirror returns Google Drive `403 downloadQuotaExceeded` and the TBOX `/drive/zd/` link is an HTML interstitial. | Local 0/4. Same upstream quota state as the 2026-12-18/29 probes. | No code change. Re-probe only when finals change. |
+| AllAnime (`allanime`, not repaired) | GraphQL resolves shows/episodes; direct CDN links still 403 Cloudflare "Just a moment..." (6/6 class), and the embed fallback now fails with `AA_CRYPTO_MISSING` upstream. | Local 0/4. | No code change; verify-or-drop behaviour is correct. |
+| InsertUnit (`insertunit`, re-added opt-in) | Restored from git history (superseded by Atlantic on 2026-12-18, which proved to be a placeholder and was removed 2026-12-31; the slot is empty). | Local: embed page 200 ~1.5 s, master 720p Russian+English, segments verified playable; probe 3/4 (Dune 716p correctly dropped by the 720p floor), ~1.0 s avg. Fly direct: HTTP 410 (unchanged); production use still needs `api.insertunit.ws`, `interkh.com`, `*.interkh.com` in `EGRESS_PROXY_HOSTS` (Oracle proxy path validated 2026-12-18). | Re-added as opt-in (720p cap, no Hindi audio). Not Recommended. Production secret update is an owner follow-up, not done here. |
+| VidBolt (`vidbolt`, re-probe) | `vidbolt.xyz/api/resolve` | HTTP 403 locally (0.12 s) and from Fly ord. Same dead state as 2026-12-09. | Not re-added. |
+| Flikhub / Yenime (Cinezo sources, re-probe) | `proxy1.flikhub.net/movie?sources=berlin\|sadie` now 200 locally (was nginx 403 on 2026-12-14), but payloads are the VidRock backend (`cache.vdrk.site` subtitles/meta, proxied streams). `proxy.yenime.net?sources=zendaya` returns the MovieBox 23 s notice preview. | Duplicate backends of in-addon `vidrock`/`moviebox`. | Not added. |
+| VidNext (`vidnext`, re-probe) / BikiniFlix (`bikiniflix`, re-probe) | Standard 4-title local probe | VidNext 2/4 (Avatar miss, BB known default-source 404), ~3.0 s avg — weaker than the 2026-12-31 Fly session (282-354 ms, 10/10). BikiniFlix 1/4 with three ~6 s timeouts (Dune 198 ms), vs 62-145 ms on 2026-12-18. Single burst-probe sessions under heavy same-day probing; backends demonstrably alive. | No status change: VidNext stays opt-in pending the twice-daily window evidence; BikiniFlix stays in Recommended (one degraded session is not demotion evidence — re-check via the scheduled status probes). |
+
+## Provider tier snapshot (2027-01-01, local probes + Fly history)
+
+Composite of speed, declared multi-language audio and reliability. General titles:
+Avatar / Dune 2 / GOT S1E1 / BB S1E1 (8 s budget); anime titles: Your Name /
+Spirited Away / AoT S1E1 / Demon Slayer S1E1 (12 s). One heavy-burst local day
+throttled some hosts (BikiniFlix/VidNext/VidLink/MovieBox); their Fly record is
+noted and prevents a lower tier from a single session. Tiers are a current
+snapshot, not permanent labels.
+
+Grade scale: **A+ / A / B+ / B / C+ / C / D+ / D** (no S tier).
+
+- **A+** — elite: ~1 s or faster, 4/4 today, multi-Indian-audio, Fly-proven.
+  - Punkflix (581 ms avg, 4/4, EN+HI, up to 4K; Fly 10/11 @266-687 ms)
+  - Play4u (856 ms, 4/4, HI/EN/TA/TE/KN/ML/BN/MR; Fly 4/4)
+- **A** — excellent: ~1-2 s, 4/4, declared multi-audio, stable across sessions.
+  - VidRock (1.50 s, 5 streams, manifest-declared audio)
+  - Vidrift (1.93 s avg; TV ~0.7 s; BigBang EN/HI/ID/TH; Fly CDN 272 ms today)
+- **B+** — fast and reliable with one caveat (egress proxy, category-only, or one throttled session).
+  - Bingr (0.95 s, 4/4, HI+EN; Fly needs the egress proxy)
+  - BikiniFlix (normally 62-490 ms, 4K; EN/DE only; today's 1/4 was burst throttling)
+  - AnimeWorld (2.76 s, 4/4 anime, JA/EN/HI/KN/TE/TA via the animesalt mirror)
+- **B** — very good but either slower or missing audio metadata.
+  - VidNext (Fly 10/10 @282-354 ms on 2026-12-31; no audio tracks declared; local 2/4 today)
+  - Vegamovies (3.26 s, 20 streams 4/4, HI/EN + TA/TE; Fly via residential proxy)
+- **C+** — broad catalogue/dub breadth but slow fan-out.
+  - NetMirror (18 streams, 3/4; Original + HI/TA/TE/ML/KN/BN/MR dubs; 3.17 s avg, 7.4 s worst)
+  - Toonix (11 streams 4/4 anime, Hindi Server 1; 4.12 s avg; burst 429 history)
+- **C** — works with a real limitation (egress block, 720p cap, conflicting evidence).
+  - InsertUnit (1.01 s, 3/4; RU+EN only, 720p cap; Fly 410 without proxy hosts)
+  - HiAnime (4/4 anime locally, 2.96 s; audio undeclared; dramahot CDN 403 from Fly)
+  - MovieBox (Fly 18 streams 2026-12-19; local web preview-only + mobile 406 today — re-check Fly)
+- **D+** — partial/flaky, degraded by design, or slow low-hit chains.
+  - HDHub/4KHDHub (2/4, 8 streams; TV strong, movie finals quota/R2-expiry; 5.0 s)
+  - VidLink (0/4 today fast-fail; movies are landing-page junk, TV-only by design)
+  - MoviesDrive (1/4, 2.36 s; search-recover flaky)
+  - BollyFlix (2/4, 3 streams, 6.15 s; slow WP -> gdflix/pixeldrain chain)
+- **D** — effectively down upstream from this environment.
+  - Hub4k (chain/extraction works; every final is GDrive `downloadQuotaExceeded`)
+  - AllAnime (CDN Cloudflare 403 + `AA_CRYPTO_MISSING`; 0/4)
+
+## Provider-source watchlist (2027-01-01, hunt)
+
+Sources checked for new/repairable stream backends (record; re-probe before acting):
+
+- FMHY video index: `https://fmhy.net/video` (single-page / streaming frontends, multi-host list) — mined for TMDB/embed-style fronts; many entries map to already-known backends (Punkflix/VidRock/MovieBox family) or are fronts with no clean public API.
+- Public repo/source lists inspected (local clone/read, 2027-01-01): `Zenda-Cross/vega-providers` (manifest + `dist/*/stream.js`), `phuanh004/direct-streams-providers` (`src/stremio/*`), `rohan-js/vega-stremio-addon` (native provider sources), `Arnav-repo/vega-stremio-bridge` (loader/manifest), `idonthaveoneatm/w3sp` (provider sources). Also used `dipender98/Indflix` as reference per AGENTS.
+- User-supplied leads checked: `https://moovie.fun/stream/movie/969681` (Anubis proof-of-work anti-bot challenge page; no stream/API content) and `https://basementx.pro/media/tmdb-movie-969681-spider-man-brand-new-day` (P-Stream-style frontend shell; `/config.js` shows `VITE_BACKEND_URL: null`, no exposed stream backend).
+- Web-search tool was unavailable (HTTP 402) during this pass; mapping was done by direct fetch + GitHub raw/tree reads + FMHY page mining. Subagent list-mapping pass hit usage limit; treat this as partial coverage.
+
+## Hunt probes (2027-01-01, not added)
+
+Goal: find 1 extra superfast provider/server (multi-language preferred, Indian-language bonus). No candidate added.
+
+- **Nxsha aggregator (`web.nxsha.app`, encrypted `/api/servers` + `/api/sources`)** — TMDB-keyed; resolves to multiple downstream scrapers. Evaluated via live resolve/probe for TMDB 27205 (Inception). Aggregator usable for discovery only; downstreams fail bar individually:
+  - **AwsPly / `awsind`** (`i-arch-400.luixa456deb.com`) — master 200 (~1.5s), 1920x800/1280x532/858x356/640x266, media segment 206 `video/mp2t` TS (~0.44s). No-ref master 404. **Reject:** signed URL embeds requesting client IP + token (IP-bound/datacenter risk, same class as rejected MeowTV); manifest has no `EXT-X-MEDIA` audio (Nxsha labels 4 languages but all map to same URL) so audio not declarable.
+  - **StremFx / `streamflix`** (`s1-3.streamflixserver.site/movies/{year}/{slug}.mkv`, worker proxy `mp4.*.workers.dev`) — direct s1 Range 206 `video/x-matroska`, ~270ms, 1.3 GB (27205). Worker proxy 403. **Reject:** no language metadata, height unknown, no TV/index/slug-discovery API (brittle guess only).
+  - **Castle / Catflix** (`catflix.alessiorizzo0127.workers.dev/stream/.../master.m3u8`) — media playlist 200 (~290ms), signed `segment.ts` URLs; segment recheck timed out (>15s) / no-ref 403. **Reject:** slow/fragile/signed worker gateway.
+  - **Nitro** (`wts.itsnitrox.tech`) — master 403 Cloudflare “Attention Required” (even with origin/referer). **Reject:** blocked.
+  - **Loa / hdplay** — master 403 “Origin not allowed”. **Reject:** blocked.
+  - **Mahalala** — DASH MPD 200 but segments 404 “Upstream”. **Reject:** dead segments.
+  - **PureWave** — master Cloudflare 403. **Reject:** blocked.
+  - **Zoko/watchout** — API 404. **Reject:** dead.
+- **1Flex/Viduki** (`api.viduki.net` main movie/tv, Altcha+session+pepper+WASM envelope decrypt; vega-providers `1flex` flow) — live TMDB 27205 returned 5 streams / ~14s: Jill `cdn2.ngcloud.app` -> `doomsday.mom` 206 TS (works, but no declared resolution/audio, ~1.5s+1.1s); Rose `prx-1546-ant.vmptp.online` 502; Leon/Chris (i-arch, IP-bound/same URL); Grace = StremFx direct MKV. **Reject:** aggregator complexity; no safe superfast multi-language output.
+- **Vidy** (`api.wecollege.net` seed/sources, 1Flex component) — seed endpoint 200 (~318ms) for 27205; full 1Flex run produced no verified Vidy city streams for that title in this pass. **Not added / inconclusive.**
+- **Vidzee** (`core.vidzee.wtf`) — `peak` 502 bad gateway; `dcloud` 200 encrypted payload (not verified end-to-end here). **Not added / inconclusive.**
+- **VixSrc** (`vixsrc.to/movie/27205`) — 403. **Reject:** blocked.
+- **RgShows** (`api.rgshows.ru/main/movie/27205`) — 200 obfuscated redirect HTML, not a stream JSON API. **Reject:** not a direct source.
+- **4movie.sbs** — `/api/castle` returns `{"ok":false,"streams":[]}`; watch page references shared castle/hls-proxy gateway (same Castle family). **Reject:** duplicate/empty without full key flow.
+
+Grade (would-be): AwsPly/i-arch **B** on raw speed but **rejected** for IP-binding + undeclared audio; Jill/ngcloud **C** (undeclared metadata, not superfast); StremFx direct **C** (fast file, undiscoverable/brittle). No A+/A add.
+
 ## How to add a provider
 
 1. Read this file first; do not re-attempt a rejected source without new evidence.

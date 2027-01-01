@@ -14,32 +14,33 @@ const streamProbe = require('./src/indstream/probe');
 const httpLib = require('./src/indstream/http');
 const styles = require('./src/indstream/styles');
 
-const hdhub = require('./src/indstream/providers/hdhub');
-const vidrift = require('./src/indstream/providers/vidrift');
-const moviebox = require('./src/indstream/providers/moviebox');
-const hub4k = require('./src/indstream/providers/hub4k');
-const netmirror = require('./src/indstream/providers/netmirror');
-const vegamovies = require('./src/indstream/providers/vegamovies');
-const vidlink = require('./src/indstream/providers/vidlink');
-const moviesdrive = require('./src/indstream/providers/moviesdrive');
-const allanime = require('./src/indstream/providers/allanime');
-const hianime = require('./src/indstream/providers/hianime');
-const animeworld = require('./src/indstream/providers/animeworld');
-const vidrock = require('./src/indstream/providers/vidrock');
-const toonix = require('./src/indstream/providers/toonix');
-const play4u = require('./src/indstream/providers/play4u');
-const bingr = require('./src/indstream/providers/bingr');
-const bikiniflix = require('./src/indstream/providers/bikiniflix');
-const punkflix = require('./src/indstream/providers/punkflix');
-const vidnext = require('./src/indstream/providers/vidnext');
-const bollyflix = require('./src/indstream/providers/bollyflix');
+const { PROVIDERS: ALL_PROVIDERS } = require('./src/indstream/providers');
 const streamCacheModule = require('./src/indstream/cache');
 const userStoreModule = require('./src/indstream/userStore');
 
 // Reuse identical recent requests briefly.
 const streamCache = streamCacheModule.createTtlCache({ ttlMs: 120000, maxEntries: 400 });
 
-const ALL_PROVIDERS = [hdhub, vidrift, moviebox, hub4k, netmirror, vegamovies, vidlink, moviesdrive, allanime, hianime, animeworld, vidrock, toonix, play4u, bingr, bikiniflix, punkflix, vidnext, bollyflix];
+const rateLimit = (function () {
+  const buckets = new Map();
+  const windowMs = 60000;
+  const max = 120;
+  return function allow(ip) {
+    const key = String(ip || 'unknown');
+    const now = Date.now();
+    let bucket = buckets.get(key);
+    if (!bucket || now - bucket.start >= windowMs) bucket = { start: now, count: 0 };
+    bucket.count += 1;
+    buckets.set(key, bucket);
+    if (buckets.size > 5000) {
+      for (const [k, value] of buckets) {
+        if (now - value.start >= windowMs) buckets.delete(k);
+      }
+      if (buckets.size > 5000) buckets.clear();
+    }
+    return bucket.count <= max;
+  };
+})();
 
 // The default install selection; only sources with live-probe evidence belong here.
 const RECOMMENDED_IDS = ['hdhub', 'vidrift', 'vegamovies', 'vidrock', 'animeworld', 'toonix', 'bikiniflix', 'play4u', 'vidlink', 'punkflix', 'moviebox', 'bingr'];
@@ -199,9 +200,18 @@ function languagePrefs(raw) {
   return { langs: langs, langStrict: toBool(raw && raw.langStrict) };
 }
 
+function stableCfgString(cfg) {
+  const value = cfg && typeof cfg === 'object' && !Array.isArray(cfg) ? cfg : {};
+  const out = {};
+  Object.keys(value).sort().forEach(function (key) {
+    out[key] = value[key];
+  });
+  return JSON.stringify(out);
+}
+
 function configKey(cfg) {
   try {
-    return crypto.createHash('sha256').update(encodeCfg(cfg || {})).digest('hex').slice(0, 16);
+    return crypto.createHash('sha256').update(stableCfgString(cfg || {})).digest('hex').slice(0, 16);
   } catch (error) {
     return String(JSON.stringify(cfg || {})).slice(0, 120);
   }
@@ -845,6 +855,7 @@ async function handleRequest(req, res) {
         profiles: profiles.filter(Boolean),
         activeId: typeof posted.activeId === 'string' ? posted.activeId : '',
       });
+      await userStore.flush();
     }
     if (!account) {
       await userStore.set(session.sub, cfg);
@@ -938,6 +949,11 @@ async function handleRequest(req, res) {
 
   const m = rest.match(/^\/stream\/(movie|series)\/(.+)\.json$/);
   if (m) {
+    const ip = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || '';
+    if (!rateLimit(ip)) {
+      sendJson(res, 429, { streams: [] });
+      return;
+    }
     const parsed = util.parseStreamId(m[2]);
     if (!parsed) {
       sendJson(res, 200, { streams: [] });

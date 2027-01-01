@@ -505,7 +505,7 @@ function stripQualityText(value) {
   return String(value == null ? '' : value)
     .replace(RESOLUTION_TOKEN_RE, ' ')
     .replace(QUALITY_ALIAS_RE, ' ')
-    .replace(/\\s+/g, ' ')
+    .replace(/\s+/g, ' ')
     .trim();
 }
 
@@ -608,6 +608,7 @@ module.exports = {
   b64decode: b64decode,
   rot13: rot13,
   qualityText: qualityText,
+  stripQualityText: stripQualityText,
   normalizeSizeToken: normalizeSizeToken,
   parseSizeBytes: parseSizeBytes,
   episodeMatches: episodeMatches,

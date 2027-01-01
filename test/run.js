@@ -34,6 +34,7 @@ const bikiniflix = require('../src/indstream/providers/bikiniflix');
 const punkflix = require('../src/indstream/providers/punkflix');
 const vidnext = require('../src/indstream/providers/vidnext');
 const bollyflix = require('../src/indstream/providers/bollyflix');
+const insertunit = require('../src/indstream/providers/insertunit');
 const vidrock = require('../src/indstream/providers/vidrock');
 const toonix = require('../src/indstream/providers/toonix');
 const filehost = require('../src/indstream/filehost');
@@ -73,6 +74,11 @@ async function main() {
 }
 
 section('util');
+test('stripQualityText removes quality tokens and collapses whitespace', function () {
+  assert.strictEqual(util.stripQualityText('Movie  1080p  Dual  Audio'), 'Movie Dual Audio');
+  assert.strictEqual(util.stripQualityText('Foo 720p Bar'), 'Foo Bar');
+  assert.strictEqual(util.stripQualityText('Name FHD'), 'Name');
+});
 test('parseHeight basics', function () {
   assert.strictEqual(util.parseHeight('1080p'), 1080);
   assert.strictEqual(util.parseHeight('4K'), 2160);
@@ -914,6 +920,19 @@ test('vidrift streams carry their sub-provider label', function () {
   ] }, 'Titan');
   assert.strictEqual(sourced[0].server, 'Titan');
 });
+test('vidrift bigbangUrls reads direct masters in order and dedupes', function () {
+  const out = vidrift._test.bigbangUrls({
+    bigbangUrl: 'https://cdn.example.com/a/index.m3u8',
+    bigbangFallback: 'https://cdn.example.com/a/index.m3u8?cdn=b',
+    bigbangLast: 'https://cdn.example.com/a/index.m3u8',
+  });
+  assert.deepStrictEqual(out, [
+    'https://cdn.example.com/a/index.m3u8',
+    'https://cdn.example.com/a/index.m3u8?cdn=b',
+  ]);
+  assert.deepStrictEqual(vidrift._test.bigbangUrls({}), []);
+  assert.deepStrictEqual(vidrift._test.bigbangUrls({ bigbangUrl: '/relative.m3u8' }), []);
+});
 
 section('moviebox');
 test('seasonEndOf', function () {
@@ -1197,7 +1216,7 @@ test('captionsOf resolves relative urls against the base', function () {
   const root = { captions: [{ lang: 'en', name: 'English', url: '/api/proxy/video?url=enc' }] };
   const out = netmirror._test.captionsOf(root);
   assert.strictEqual(out.length, 1);
-  assert.strictEqual(out[0].url, 'https://net11.cc/api/proxy/video?url=enc');
+  assert.strictEqual(out[0].url, 'https://netmirror.film/api/proxy/video?url=enc');
   assert.strictEqual(out[0].lang, 'en');
 });
 test('dubLabel maps dub suffixes to canonical languages', function () {
@@ -1679,6 +1698,21 @@ test('bollyflix episodeTaggedFiles keeps only the requested episode', function (
   assert.strictEqual(bollyflix._test.episodeTaggedFiles(files, 'movie', 0, 0).length, 3);
   assert.strictEqual(bollyflix._test.episodeTaggedFiles([{ url: 'https://dl.example.com/a', tag: 'Download' }], 'tv', 1, 1).length, 1);
 });
+test('bollyflix isFileEntry treats pixeldrain links as terminal files', function () {
+  assert.strictEqual(bollyflix._test.isFileEntry('https://pixeldrain.dev/u/abc123XYZ'), true);
+  assert.strictEqual(bollyflix._test.isFileEntry('https://pixeldrain.dev/api/file/abc123XYZ'), true);
+  assert.strictEqual(bollyflix._test.isFileEntry('https://dl.fastdlserver.site/?id=x&type=file'), false);
+  assert.strictEqual(bollyflix._test.isFileEntry('https://cdn.example.com/movie.mkv'), true);
+});
+test('bollyflix rankHits rejects posts from a different release year', function () {
+  const hits = [
+    { title: 'Dune: Part Three (2026)', url: 'https://x/dune-part-three-2026/' },
+    { title: 'Dune: Part Two (2024)', url: 'https://x/dune-part-two-2024/' },
+  ];
+  const out = bollyflix._test.rankHits(hits, 'Dune: Part Two', '2024');
+  assert.strictEqual(out.length, 1);
+  assert.strictEqual(out[0].url, 'https://x/dune-part-two-2024/');
+});
 test('bollyflix pickFinal prefers google finals and drops redirectors', function () {
   const google = 'https://video-downloads.googleusercontent.com/token';
   const busy = 'https://busycdn.instadl.rest/abc?bytes=100';
@@ -1765,6 +1799,21 @@ test('punkflix subtitleTracks keeps signed subtitle uris intact', function () {
   assert.strictEqual(subs.length, 1);
   assert.strictEqual(subs[0].url, 'https://media.example.com/s/abc/subs_en.m3u8?token=tok');
   assert.strictEqual(subs[0].lang, 'en');
+});
+
+section('insertunit');
+test('insertunit embed urls are imdb keyed', function () {
+  assert.strictEqual(insertunit._test.embedUrl('movie', 'tt0499549'), 'https://api.insertunit.ws/embed/imdb/tt0499549');
+  assert.strictEqual(
+    insertunit._test.embedUrl('tv', 'tt0944947', 1, 2),
+    'https://api.insertunit.ws/embed/imdb/tt0944947?season=1&episode=2'
+  );
+});
+test('insertunit masterUrls extracts and dedupes masters', function () {
+  const html = '<a href="https://cdn.example.com/a/master.m3u8?x=1&amp;y=2">x</a>' +
+    '<script>var u="https://cdn.example.com/a/master.m3u8?x=1&y=2";</script>';
+  assert.deepStrictEqual(insertunit._test.masterUrls(html), ['https://cdn.example.com/a/master.m3u8?x=1&y=2']);
+  assert.deepStrictEqual(insertunit._test.masterUrls(''), []);
 });
 
 section('vidnext');
@@ -2071,6 +2120,15 @@ test('parseSearch reads anime id from absolute hrefs and native titles', functio
   assert.strictEqual(out[0].name, 'Frieren');
   assert.strictEqual(out[0].jname, 'Sousou no Frieren');
 });
+test('pickAnimeSeasonEntry finds the titled season entry', function () {
+  const items = [
+    { id: 'attack-on-titan-240', name: 'Attack on Titan' },
+    { id: 'attack-on-titan-season-2-865', name: 'Attack on Titan Season 2' },
+    { id: 'attack-on-titan-season-3-866', name: 'Attack on Titan Season 3' },
+  ];
+  assert.strictEqual(hianime._test.pickAnimeSeasonEntry(items, ['Attack on Titan'], 2).id, 'attack-on-titan-season-2-865');
+  assert.strictEqual(hianime._test.pickAnimeSeasonEntry(items, ['Attack on Titan'], 4), null);
+});
 test('pickAnime matches native aliases', function () {
   const items = [{ id: 'a', name: 'Something', jname: '葬送のフリーレン' }];
   assert.strictEqual(hianime._test.pickAnime(items, ['Frieren']), null);
@@ -2137,7 +2195,7 @@ test('parseMaster treats letterboxed renditions as their width tier', function (
 section('animeworld');
 test('build urls carry encoded title, season and player id', function () {
   assert.strictEqual(animeworld._test.searchUrl("Frieren: Beyond Journey's End"),
-    "https://watchanimeworld.one/?s=Frieren%3A%20Beyond%20Journey's%20End");
+    "https://animesalt.cx/?s=Frieren%3A%20Beyond%20Journey's%20End");
   assert.ok(animeworld._test.seasonUrl(1258, 2).indexOf('season=2&post=1258') >= 0);
   assert.ok(animeworld._test.playerUrl('abc123').indexOf('data=abc123&do=getVideo') >= 0);
 });
@@ -2197,6 +2255,8 @@ test('player helpers read the embed id and prefer secured links', function () {
   assert.strictEqual(animeworld._test.playerSource('{"videoSource":"https://cdn.example.com/b.m3u8"}'),
     'https://cdn.example.com/b.m3u8');
   assert.strictEqual(animeworld._test.playerSource('not json'), '');
+  assert.strictEqual(animeworld._test.animeRavokId('<iframe src="https://ravok.buzz/video/xyz789"></iframe>'), 'xyz789');
+  assert.strictEqual(animeworld._test.animeRavokId('<html></html>'), '');
 });
 test('masterInfo declares audio only from renditions and resolves subtitle urls', function () {
   const master = '#EXTM3U\n' +
@@ -2329,7 +2389,7 @@ test('registry contract', function () {
   const ids = {};
   assert.deepStrictEqual(
     providers.PROVIDERS.map(function (provider) { return provider.id; }),
-    ['hdhub', 'vidrift', 'moviebox', 'hub4k', 'netmirror', 'vegamovies', 'vidlink', 'moviesdrive', 'allanime', 'hianime', 'animeworld', 'vidrock', 'toonix', 'play4u', 'bingr', 'bikiniflix', 'punkflix', 'vidnext', 'bollyflix']
+    ['hdhub', 'vidrift', 'moviebox', 'hub4k', 'netmirror', 'vegamovies', 'vidlink', 'moviesdrive', 'allanime', 'hianime', 'animeworld', 'vidrock', 'toonix', 'play4u', 'bingr', 'bikiniflix', 'punkflix', 'vidnext', 'bollyflix', 'insertunit']
   );
   providers.PROVIDERS.forEach(function (provider) {
     assert.ok(provider.id, 'missing id');

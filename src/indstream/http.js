@@ -10,7 +10,7 @@ const net = require('net');
 const tls = require('tls');
 
 const DEFAULT_UA =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
 
 // Optional egress proxy for outbound provider requests; direct when unset.
 let proxyDispatcher = null;
@@ -576,7 +576,7 @@ function requestH2Once(url, options) {
       if (opts.signal && typeof opts.signal.removeEventListener === 'function') {
         opts.signal.removeEventListener('abort', onAbort);
       }
-      if (!value.ok) {
+      if (!value.ok && !value.status) {
         try { session.destroy(); } catch (error) { /* ignore */ }
       }
       resolve(value);

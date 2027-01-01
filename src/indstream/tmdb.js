@@ -8,6 +8,14 @@ const API_HOSTS = ['https://api.themoviedb.org/3', 'https://api.tmdb.org/3'];
 const metaCache = {};
 const imdbCache = {};
 const findCache = {};
+const CACHE_MAX = 2000;
+
+function capCache(obj) {
+  const keys = Object.keys(obj);
+  if (keys.length <= CACHE_MAX) return;
+  const drop = keys.length - CACHE_MAX;
+  for (let i = 0; i < drop; i++) delete obj[keys[i]];
+}
 
 const IMDB_ID_RE = /\btt(\d{7,10})\b/i;
 
@@ -124,8 +132,31 @@ async function fetchMeta(tmdbId, type, opts) {
   const raw = await apiGet('/' + kind + '/' + id, { append_to_response: 'external_ids' }, opts);
   if (!raw) return null;
   const meta = normalizeMeta(raw, kind);
-  if (meta) metaCache[cacheKey] = meta;
+  if (meta) {
+    metaCache[cacheKey] = meta;
+    capCache(metaCache);
+  }
   return meta;
+}
+
+const seasonCountCache = {};
+
+// Episode count for one TV season; null when the lookup fails.
+async function seasonEpisodeCount(tmdbId, season, opts) {
+  const id = String(tmdbId || '').trim();
+  const num = Number(season) || 0;
+  if (!id || num <= 0) return null;
+  const cacheKey = id + ':' + num;
+  if (typeof seasonCountCache[cacheKey] === 'number') return seasonCountCache[cacheKey];
+  const raw = await apiGet('/tv/' + encodeURIComponent(id) + '/season/' + num, null, opts);
+  const episodes = raw && Array.isArray(raw.episodes) ? raw.episodes : null;
+  if (!episodes) return null;
+  const count = episodes.filter(function (ep) {
+    return ep && Number(ep.episode_number) > 0;
+  }).length;
+  seasonCountCache[cacheKey] = count;
+  capCache(seasonCountCache);
+  return count;
 }
 
 function firstFindResult(raw, type) {
@@ -155,7 +186,11 @@ async function findMetaByImdb(imdbId, type, opts) {
   if (!meta) return null;
   meta.imdbId = id;
   findCache[cacheKey] = meta;
-  if (meta.id) metaCache[kind + ':' + meta.id] = meta;
+  capCache(findCache);
+  if (meta.id) {
+    metaCache[kind + ':' + meta.id] = meta;
+    capCache(metaCache);
+  }
   return meta;
 }
 
@@ -205,7 +240,10 @@ async function resolveImdbId(tmdbId, type, meta, opts) {
   }
   const raw = await apiGet('/' + kind + '/' + id + '/external_ids', null, opts);
   const imdb = raw && raw.imdb_id ? String(raw.imdb_id) : '';
-  if (imdb) imdbCache[cacheKey] = imdb;
+  if (imdb) {
+    imdbCache[cacheKey] = imdb;
+    capCache(imdbCache);
+  }
   return imdb;
 }
 
@@ -213,6 +251,7 @@ module.exports = {
   normalizeImdbId: normalizeImdbId,
   isImdbId: isImdbId,
   fetchMeta: fetchMeta,
+  seasonEpisodeCount: seasonEpisodeCount,
   findMetaByImdb: findMetaByImdb,
   resolveMeta: resolveMeta,
   awaitMeta: awaitMeta,
