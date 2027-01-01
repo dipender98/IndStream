@@ -20,12 +20,10 @@ const cacheLib = require('../src/indstream/cache');
 const hdhub = require('../src/indstream/providers/hdhub');
 const vidrift = require('../src/indstream/providers/vidrift');
 const moviebox = require('../src/indstream/providers/moviebox');
-const hub4k = require('../src/indstream/providers/hub4k');
 const netmirror = require('../src/indstream/providers/netmirror');
 const vegamovies = require('../src/indstream/providers/vegamovies');
 const vidlink = require('../src/indstream/providers/vidlink');
 const moviesdrive = require('../src/indstream/providers/moviesdrive');
-const allanime = require('../src/indstream/providers/allanime');
 const hianime = require('../src/indstream/providers/hianime');
 const animeworld = require('../src/indstream/providers/animeworld');
 const play4u = require('../src/indstream/providers/play4u');
@@ -34,7 +32,6 @@ const bikiniflix = require('../src/indstream/providers/bikiniflix');
 const punkflix = require('../src/indstream/providers/punkflix');
 const vidnext = require('../src/indstream/providers/vidnext');
 const bollyflix = require('../src/indstream/providers/bollyflix');
-const insertunit = require('../src/indstream/providers/insertunit');
 const vidrock = require('../src/indstream/providers/vidrock');
 const toonix = require('../src/indstream/providers/toonix');
 const filehost = require('../src/indstream/filehost');
@@ -1142,55 +1139,6 @@ test('searchMobile falls back to HTTP/2 when HTTP/1.1 fails', async function () 
   assert.ok(calls.h2 >= 1);
 });
 
-section('hub4k');
-test('hubParseCards', function () {
-  const markup =
-    '<div class="card-grid"><a href="/inception-movie-509/" class="movie-card" aria-label="Inception details">' +
-    '<img src="x.jpg" alt="Inception"></a></div>';
-  const cards = hub4k._test.hubParseCards(markup, 'https://4khdhub.one');
-  assert.strictEqual(cards.length, 1);
-  assert.strictEqual(cards[0].title, 'Inception');
-  assert.strictEqual(cards[0].url, 'https://4khdhub.one/inception-movie-509/');
-});
-test('hub4kItems extracts title/size/langs/gateways', function () {
-  const markup =
-    '<div class="download-item">' +
-    '<div class="download-header"><div class="flex-1">Inception (2160p BluRay REMUX) ' +
-    '<code><span class="badge">65.95 GB</span> <span class="badge">Hindi, English</span></code></div></div>' +
-    '<div><a href="https://greenmotors.club/?id=abc">Download HubDrive</a>' +
-    '<a href="https://greenmotors.club/?id=def">Download HubCloud</a></div>' +
-    '</div>';
-  const items = hub4k._test.hub4kItems(markup);
-  assert.strictEqual(items.length, 1);
-  assert.strictEqual(items[0].size, '65.95GB');
-  assert.strictEqual(items[0].languages, 'Hindi, English');
-  assert.strictEqual(items[0].gatewayUrls.length, 2);
-  assert.strictEqual(items[0].gatewayUrls[0], 'https://greenmotors.club/?id=def');
-});
-test('hub4kItems finds episode entries in season containers', function () {
-  const markup =
-    '<div class="season-item episode-item">' +
-    '<div class="episode-content"><div class="episode-downloads">' +
-    '<div class="episode-download-item">' +
-    '<div class="episode-file-title">Some Show S01E01 1080p BluRay [Hindi DDP 2.0 + English DTS] File.mkv</div>' +
-    '<div class="episode-file-info"><span class="badge-psa">Episode-01</span>' +
-    '<span class="badge-size">12.93 GB</span></div>' +
-    '<div class="episode-links"><a href="https://greenmotors.club/?id=eps1">Download HubCloud</a></div>' +
-    '</div></div></div></div>';
-  const items = hub4k._test.hub4kItems(markup);
-  assert.strictEqual(items.length, 1);
-  assert.ok(items[0].title.indexOf('S01E01') >= 0);
-  assert.ok(items[0].languages.indexOf('Hindi') >= 0);
-  assert.ok(items[0].languages.indexOf('English') >= 0);
-  assert.strictEqual(items[0].gatewayUrls[0], 'https://greenmotors.club/?id=eps1');
-  assert.strictEqual(util.episodeMatches(items[0].title, 1, 1), true);
-});
-test('hubLangOf', function () {
-  assert.strictEqual(hub4k._test.hubLangOf('Hindi'), 'Hindi');
-  assert.strictEqual(hub4k._test.hubLangOf('Hindi, English'), 'Multi');
-  assert.strictEqual(hub4k._test.hubLangOf('Tamil'), 'Tamil');
-});
-
 section('netmirror');
 test('streamsOf parses embed streams and resolution', function () {
   const root = { ok: true, streams: [{ url: 'https://cdn.example.com/a.mp4?x=1', resolution: 1080, size: 2414667149 }] };
@@ -1801,21 +1749,6 @@ test('punkflix subtitleTracks keeps signed subtitle uris intact', function () {
   assert.strictEqual(subs[0].lang, 'en');
 });
 
-section('insertunit');
-test('insertunit embed urls are imdb keyed', function () {
-  assert.strictEqual(insertunit._test.embedUrl('movie', 'tt0499549'), 'https://api.insertunit.ws/embed/imdb/tt0499549');
-  assert.strictEqual(
-    insertunit._test.embedUrl('tv', 'tt0944947', 1, 2),
-    'https://api.insertunit.ws/embed/imdb/tt0944947?season=1&episode=2'
-  );
-});
-test('insertunit masterUrls extracts and dedupes masters', function () {
-  const html = '<a href="https://cdn.example.com/a/master.m3u8?x=1&amp;y=2">x</a>' +
-    '<script>var u="https://cdn.example.com/a/master.m3u8?x=1&y=2";</script>';
-  assert.deepStrictEqual(insertunit._test.masterUrls(html), ['https://cdn.example.com/a/master.m3u8?x=1&y=2']);
-  assert.deepStrictEqual(insertunit._test.masterUrls(''), []);
-});
-
 section('vidnext');
 test('vidnext page paths are tmdb keyed', function () {
   assert.strictEqual(vidnext._test.pagePath('movie', '19995', 0, 0), '/movie/19995');
@@ -2031,83 +1964,6 @@ test('directItems filters sub-720 and mismatched episodes', function () {
     { heading: 'Ep01 – 720p [560MB]', label: '560MB', archive: 'https://hubcloud.mov/drive/abc' },
     'tv', 1, 1
   ).length, 1);
-});
-
-section('allanime');
-test('pickShow matches titles and aliases only above threshold', function () {
-  const json = { data: { shows: { edges: [
-    { _id: 'show1', name: 'Sousou no Frieren', englishName: "Frieren: Beyond Journey's End" },
-    { _id: 'show2', name: 'Something Else' },
-  ] } } };
-  assert.strictEqual(allanime._test.pickShow(json, ["Frieren: Beyond Journey's End"], '2023'), 'show1');
-  assert.strictEqual(allanime._test.pickShow(json, ['Unrelated Title'], ''), '');
-});
-test('cdnStreams builds direct media and drops known sub-720 tracks', function () {
-  const info = { data: { episodeInfos: [{
-    vidInforssub: { vidPath: 'videos/sub/1.mp4', vidResolution: '1080', vidSize: 1073741824 },
-    vidInforsdub: { vidPath: 'https://cdn.example.com/dub.mp4', vidResolution: '480' },
-  }] } };
-  const out = allanime._test.cdnStreams(info);
-  assert.strictEqual(out.length, 1);
-  assert.strictEqual(out[0].url, 'https://aln.youtube-anime.com/videos/sub/1.mp4');
-  assert.strictEqual(out[0].height, 1080);
-  assert.strictEqual(out[0].size, '1.00 GB');
-  assert.strictEqual(out[0].language, '');
-  assert.strictEqual(out[0].type, 'mp4');
-});
-test('cdnStreams normalizes width-height resolutions', function () {
-  const info = { data: { episodeInfos: [{
-    vidInforssub: { vidPath: 'videos/sub/2.mp4', vidResolution: '1920x800' },
-  }] } };
-  const out = allanime._test.cdnStreams(info);
-  assert.strictEqual(out.length, 1);
-  assert.strictEqual(out[0].height, 1080);
-});
-test('parseSourceUrls accepts arrays and JSON strings', function () {
-  const raw = JSON.stringify([{ sourceUrl: 'abc', sourceName: 'Default', priority: 2 }]);
-  assert.deepStrictEqual(allanime._test.parseSourceUrls(raw), [
-    { sourceUrl: 'abc', sourceName: 'Default', priority: 2, type: '' },
-  ]);
-  assert.strictEqual(allanime._test.parseSourceUrls('not json').length, 0);
-  assert.strictEqual(allanime._test.parseSourceUrls(null).length, 0);
-});
-test('decodeSourceUrl reverses the XOR mask and keeps only media paths', function () {
-  const encode = function (text) {
-    let out = '';
-    for (let i = 0; i < text.length; i += 1) out += ('0' + (text.charCodeAt(i) ^ 56).toString(16)).slice(-2);
-    return out;
-  };
-  assert.strictEqual(allanime._test.decodeSourceUrl('--' + encode('/clock.json')), '/clock.json');
-  assert.strictEqual(allanime._test.decodeSourceUrl('ap/' + encode('/videos/a.m3u8')), '/videos/a.m3u8');
-  assert.strictEqual(allanime._test.decodeSourceUrl('https://cdn.example.com/a.mp4'), 'https://cdn.example.com/a.mp4');
-  assert.strictEqual(allanime._test.decodeSourceUrl('zzzz'), '');
-});
-test('providerStreams maps links and hls but drops known low quality', function () {
-  const json = { links: [
-    { link: 'https://cdn.example.com/a.m3u8', resolutionStr: '720' },
-    { link: 'https://cdn.example.com/b.mp4', resolutionStr: '480' },
-  ], hls: { url: 'https://cdn.example.com/master.m3u8' } };
-  const out = allanime._test.providerStreams(json, 'Default');
-  assert.strictEqual(out.length, 1);
-  assert.strictEqual(out[0].height, 720);
-  assert.strictEqual(out[0].type, 'hls');
-  assert.strictEqual(out[0].language, '');
-});
-test('providerStreams carries the declared source name as sub-server', function () {
-  const json = { links: [
-    { link: 'https://cdn.example.com/a.m3u8', resolutionStr: '720' },
-  ] };
-  assert.strictEqual(allanime._test.providerStreams(json, 'LuluStream')[0].server, 'LuluStream');
-  assert.strictEqual(allanime._test.providerStreams(json, 'Default')[0].server, '');
-  assert.strictEqual(allanime._test.providerStreams(json, '')[0].server, '');
-});
-test('providerStreams normalizes width-height resolutions', function () {
-  const json = { links: [
-    { link: 'https://cdn.example.com/letterboxed.mp4', resolutionStr: '1920x800' },
-  ] };
-  const out = allanime._test.providerStreams(json, 'Default');
-  assert.strictEqual(out.length, 1);
-  assert.strictEqual(out[0].height, 1080);
 });
 
 section('hianime');
@@ -2389,7 +2245,7 @@ test('registry contract', function () {
   const ids = {};
   assert.deepStrictEqual(
     providers.PROVIDERS.map(function (provider) { return provider.id; }),
-    ['hdhub', 'vidrift', 'moviebox', 'hub4k', 'netmirror', 'vegamovies', 'vidlink', 'moviesdrive', 'allanime', 'hianime', 'animeworld', 'vidrock', 'toonix', 'play4u', 'bingr', 'bikiniflix', 'punkflix', 'vidnext', 'bollyflix', 'insertunit']
+    ['hdhub', 'vidrift', 'moviebox', 'netmirror', 'vegamovies', 'vidlink', 'moviesdrive', 'hianime', 'animeworld', 'vidrock', 'toonix', 'play4u', 'bingr', 'bikiniflix', 'punkflix', 'vidnext', 'bollyflix']
   );
   providers.PROVIDERS.forEach(function (provider) {
     assert.ok(provider.id, 'missing id');
@@ -2882,16 +2738,16 @@ test('sub-server joins headings in the other styles too', function () {
 test('file-host brands keep their own name over a plain gateway label', function () {
   const onPx = { url: 'https://pixeldrain.dev/api/file/abc?download', quality: '1080p', height: 1080, server: 'HubCloud' };
   assert.strictEqual(
-    styles.renderNameTitle({ id: 'hub4k', name: '4KHDHub' }, onPx, { type: 'movie', season: 0, episode: 0 }, 'indstream').name,
-    'IND 1080p · 4KHDHub · Pixeldrain');
+    styles.renderNameTitle({ id: 'hdhub', name: 'HDHub' }, onPx, { type: 'movie', season: 0, episode: 0 }, 'indstream').name,
+    'IND 1080p · HDHub · Pixeldrain');
   const onR2 = { url: 'https://bucket.r2.cloudflarestorage.com/x.mkv', quality: '1080p', height: 1080, server: 'HubCloud' };
   assert.strictEqual(
     styles.renderNameTitle({ id: 'moviesdrive', name: 'MoviesDrive' }, onR2, { type: 'movie', season: 0, episode: 0 }, 'indstream').name,
     'IND 1080p · MoviesDrive · HubCloud');
   const onGoogle = { url: 'https://video-downloads.googleusercontent.com/x', quality: '1080p', height: 1080, server: 'HubCloud' };
   assert.strictEqual(
-    styles.renderNameTitle({ id: 'hub4k', name: '4KHDHub' }, onGoogle, { type: 'movie', season: 0, episode: 0 }, 'indstream').name,
-    'IND 1080p · 4KHDHub · GDrive');
+    styles.renderNameTitle({ id: 'hdhub', name: 'HDHub' }, onGoogle, { type: 'movie', season: 0, episode: 0 }, 'indstream').name,
+    'IND 1080p · HDHub · GDrive');
 });
 test('hostServerOf maps known hosts and skips generic or reserved ones', function () {
   assert.strictEqual(styles._test.hostServerOf('https://video-downloads.googleusercontent.com/x'), 'GDrive');
@@ -2952,7 +2808,6 @@ test('recommended sources stay in sync across server and UI', function () {
   assert.ok(serverList && uiList, 'both layers declare the default sources');
   assert.deepStrictEqual(serverList, uiList);
   assert.strictEqual(serverList.indexOf('netmirror'), -1, 'down source must not be recommended');
-  assert.strictEqual(serverList.indexOf('allanime'), -1, 'challenged source must not be recommended');
   assert.ok(/p:\s*RECOMMENDED_IDS\.slice\(\)/.test(server), 'server defaults to the recommended set');
   assert.ok(/p:\s*RECOMMENDED_IDS\.slice\(\)/.test(ui), 'UI defaults to the recommended set');
 });

@@ -68,12 +68,40 @@ function matchesAnyProxyHost(hostname, patterns) {
   const host = String(hostname || '').toLowerCase().replace(/^\[/, '').replace(/\]$/, '').replace(/\.$/, '');
   return list.some(function (re) { return re.test(host); });
 }
+const PROXY_EXTRA_HOSTS = [
+  'punkflix.net',
+  '*.punkflix.net',
+  'netmirror.film',
+  '*.netmirror.film',
+  'netmirror.app',
+  '*.netmirror.app',
+  'net20.cc',
+  '*.net20.cc',
+  'net51.cc',
+  '*.net51.cc',
+  'net52.cc',
+  '*.net52.cc',
+  'netmirror.8man.dev',
+  '*.netmirror.8man.dev',
+  'netfree2.cc',
+  '*.netfree2.cc',
+  'dramahot.fun',
+  '*.dramahot.fun',
+  'dramafull.co',
+  '*.dramafull.co',
+  'hianime.do',
+  '*.hianime.do',
+  'hianime.to',
+  '*.hianime.to',
+];
+const proxyExtraPatterns = compileProxyHosts(PROXY_EXTRA_HOSTS.join(','));
 function useProxyFor(url) {
   if (!proxyDispatcher) return false;
   if (!proxyPatterns.length) return true;
   let host = '';
   try { host = new URL(url).hostname; } catch (e) { return true; }
-  return matchesAnyProxyHost(host, proxyPatterns);
+  if (matchesAnyProxyHost(host, proxyPatterns)) return true;
+  return matchesAnyProxyHost(host, proxyExtraPatterns);
 }
 proxyPatterns = compileProxyHosts(process.env.EGRESS_PROXY_HOSTS);
 function egressSummary() {

@@ -151,7 +151,7 @@ module.exports = {
       if (out.length >= 10) break;
     }
     return streamProbe.filterStreams(net, out, {
-      hosts: /googleusercontent|r2\.cloudflarestorage|storage\.googleapis/i,
+      hosts: /googleusercontent|r2\.cloudflarestorage|storage\.googleapis|workers\.dev/i,
       timeoutMs: 2500,
       deadline: deadline,
     });
@@ -414,11 +414,11 @@ function usableFile(file) {
   let host = '';
   try { host = new URL(url).hostname; } catch (error) { return false; }
   if (/(?:^|\.)transfer\.it$/i.test(host)) return false;
-  if (/workers\.dev/i.test(url)) return false;
   if (/\bgpdl\d*\./i.test(url)) return false;
   if (/hubcloud|hubdrive/i.test(url)) return false;
   if (/testzip\.php/i.test(url)) return false;
   if (ARCHIVE_FILE_RE.test(url)) return false;
+  if (/workers\.dev/i.test(url) && !/\.(?:mp4|mkv|m3u8|mpd)(?:[?#]|$)/i.test(url)) return false;
   return true;
 }
 
