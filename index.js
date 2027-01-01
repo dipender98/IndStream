@@ -142,6 +142,21 @@ const QUALITY_LABELS = {
   unknown: 'Unknown',
 };
 
+// Stremio requires manifest.version to be valid semver; the four-part release
+// scheme maps to a prerelease tag so ordering is preserved.
+function manifestVersion() {
+  try {
+    const v = String(require('./package.json').version || '').trim();
+    const parts = v.split('.');
+    if (parts.length === 4 && parts.every(function (p) { return /^\d+$/.test(p); })) {
+      return parts.slice(0, 3).join('.') + '-' + parts[3];
+    }
+    return v || '0.0.0';
+  } catch (e) {
+    return '0.0.0';
+  }
+}
+
 function manifestName(cfg) {
   const name = typeof cfg.profileName === 'string' ? cfg.profileName.trim().slice(0, 40) : '';
   if (name) return 'IndStream · ' + name;
@@ -154,7 +169,7 @@ function makeManifest(cfg, base, options) {
   const seed = options && options.idSeed ? options.idSeed : encodeCfg(cfg);
   return {
     id: 'com.indstream.addon.' + shortHash(seed),
-    version: (function () { try { return require('./package.json').version; } catch (e) { return '0.0.0'; } })(),
+    version: manifestVersion(),
     name: manifestName(cfg),
     description: 'IndStream streams for movies and series.',
     resources: ['stream'],
